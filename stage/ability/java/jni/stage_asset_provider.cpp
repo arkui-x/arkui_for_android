@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <dirent.h>
+#include <errno.h>
 #include <fstream>
 #include <iostream>
 #include <pthread.h>
@@ -70,6 +71,28 @@ const char JSON_OBJECT_BEGIN = '{';
 const char JSON_OBJECT_END = '}';
 const char JSON_MEMBER_SEPARATOR = ',';
 const size_t JSON_OBJECT_BOUNDARY_LENGTH = 2;
+const size_t TEMP_FILE_NAME_MAX_LEN = 200;
+
+std::string MakeTempFilePath(const std::string& filePath)
+{
+    size_t lastPos = filePath.find_last_of('/');
+    std::string dir = (lastPos == std::string::npos) ? std::string(".") : filePath.substr(0, lastPos);
+    std::string fileName = (lastPos == std::string::npos) ? filePath : filePath.substr(lastPos + 1);
+    if (fileName.size() > TEMP_FILE_NAME_MAX_LEN) {
+        fileName = fileName.substr(0, TEMP_FILE_NAME_MAX_LEN);
+    }
+    return dir + "/." + fileName + "." + std::to_string(getpid()) + ".tmp";
+}
+
+bool ReplaceFileAtomically(const std::string& tempFile, const std::string& newFile)
+{
+    if (rename(tempFile.c_str(), newFile.c_str()) != 0) {
+        LOGE("rename temp file failed, file: %{public}s, error: %{public}s", newFile.c_str(), strerror(errno));
+        remove(tempFile.c_str());
+        return false;
+    }
+    return true;
+}
 } // namespace
 std::shared_ptr<StageAssetProvider> StageAssetProvider::instance_ = nullptr;
 std::mutex StageAssetProvider::mutex_;
@@ -730,15 +753,15 @@ std::vector<uint8_t> StageAssetProvider::GetBufferByAppDataPath(const std::strin
 bool StageAssetProvider::CopyFile(std::string sourceFile, std::string newFile)
 {
     std::ifstream in;
-    std::ofstream out;
     in.open(sourceFile.c_str(), std::ios::binary);
     if (in.fail()) {
         LOGE("open sourcefile error!");
         in.close();
-        out.close();
         return false;
     }
-    out.open(newFile.c_str(), std::ios::binary);
+    std::string tempFile = MakeTempFilePath(newFile);
+    std::ofstream out;
+    out.open(tempFile.c_str(), std::ios::binary);
     if (out.fail()) {
         LOGE("new file error!");
         out.close();
@@ -748,7 +771,15 @@ bool StageAssetProvider::CopyFile(std::string sourceFile, std::string newFile)
     out << in.rdbuf();
     out.close();
     in.close();
-    return true;
+    struct stat sourceStat = {};
+    struct stat tempStat = {};
+    if (stat(sourceFile.c_str(), &sourceStat) != 0 || stat(tempFile.c_str(), &tempStat) != 0 ||
+        sourceStat.st_size != tempStat.st_size) {
+        LOGE("copy file incomplete, source: %{public}s", sourceFile.c_str());
+        remove(tempFile.c_str());
+        return false;
+    }
+    return ReplaceFileAtomically(tempFile, newFile);
 }
 
 bool StageAssetProvider::ExistDir(std::string target)
@@ -849,8 +880,9 @@ bool StageAssetProvider::MakeMultipleDir(const std::string& path)
 
 bool StageAssetProvider::CopyBufferToFile(std::vector<uint8_t>& buffer, const std::string& newFile)
 {
+    std::string tempFile = MakeTempFilePath(newFile);
     std::ofstream out;
-    out.open(newFile.c_str(), std::ios::binary);
+    out.open(tempFile.c_str(), std::ios::binary);
     if (out.fail()) {
         LOGE("new file error!");
         out.close();
@@ -858,7 +890,12 @@ bool StageAssetProvider::CopyBufferToFile(std::vector<uint8_t>& buffer, const st
     }
     out.write(reinterpret_cast<char*>(buffer.data()), buffer.size());
     out.close();
-    return true;
+    if (out.fail()) {
+        LOGE("write temp file failed, file: %{public}s", newFile.c_str());
+        remove(tempFile.c_str());
+        return false;
+    }
+    return ReplaceFileAtomically(tempFile, newFile);
 }
 
 void StageAssetProvider::CopyNativeLibToAppDataModuleDir(const std::string& bundleName)
