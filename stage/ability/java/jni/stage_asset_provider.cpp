@@ -15,9 +15,9 @@
 
 #include "stage_asset_provider.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <dirent.h>
-#include <errno.h>
 #include <fstream>
 #include <iostream>
 #include <pthread.h>
