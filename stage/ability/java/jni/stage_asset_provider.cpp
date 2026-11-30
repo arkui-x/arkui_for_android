@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <dirent.h>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <pthread.h>
 #include <string.h>
@@ -79,7 +80,10 @@ std::string MakeTempFilePath(const std::string& filePath)
     std::string dir = (lastPos == std::string::npos) ? std::string(".") : filePath.substr(0, lastPos);
     std::string fileName = (lastPos == std::string::npos) ? filePath : filePath.substr(lastPos + 1);
     if (fileName.size() > TEMP_FILE_NAME_MAX_LEN) {
-        fileName = fileName.substr(0, TEMP_FILE_NAME_MAX_LEN);
+        char suffix[16] = { 0 };
+        int suffixLen = snprintf(suffix, sizeof(suffix), "-%08x",
+            static_cast<uint32_t>(std::hash<std::string>()(fileName)));
+        fileName = fileName.substr(0, TEMP_FILE_NAME_MAX_LEN - suffixLen) + suffix;
     }
     return dir + "/." + fileName + "." + std::to_string(getpid()) + ".tmp";
 }
@@ -774,7 +778,7 @@ bool StageAssetProvider::CopyFile(std::string sourceFile, std::string newFile)
     struct stat sourceStat = {};
     struct stat tempStat = {};
     if (stat(sourceFile.c_str(), &sourceStat) != 0 || stat(tempFile.c_str(), &tempStat) != 0 ||
-        sourceStat.st_size != tempStat.st_size) {
+        sourceStat.st_size != tempStat.st_size || (out.fail() && sourceStat.st_size != 0)) {
         LOGE("copy file incomplete, source: %{public}s", sourceFile.c_str());
         remove(tempFile.c_str());
         return false;

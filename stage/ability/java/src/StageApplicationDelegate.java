@@ -1047,7 +1047,6 @@ public class StageApplicationDelegate {
         } catch (IOException e) {
             ALog.e(LOG_TAG, "extractStubAnFromApk failed, assetPath=" + assetPath + ", error: " + e.getMessage());
             deleteFileQuietly(tempFile);
-            destFile.delete();
             return null;
         }
     }
