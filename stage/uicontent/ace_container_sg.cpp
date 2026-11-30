@@ -336,7 +336,7 @@ void AceContainerSG::InitializeCallback()
                 }
                 context->NotifyDispatchTouchEventDismiss(event);
             },
-            TaskExecutor::TaskType::UI, "ArkUI-XAceContainerSGTouchEventCallback");
+            TaskExecutor::TaskType::UI, "ArkUI-XAceContainerSGTouchEventCallback", PriorityType::VIP);
     };
     aceView_->RegisterTouchEventCallback(touchEventCallback);
 
