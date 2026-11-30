@@ -47,6 +47,7 @@ template("ace_osal_android_source_set") {
       "advance/image_analyzer_mgr.cpp",
       "advance/text_share_adapter.cpp",
       "advance/text_translation_adapter.cpp",
+      "anr_thread.cpp",
       "app_bar_helper_impl.cpp",
       "cpu_boost.cpp",
       "display_info_utils.cpp",
@@ -104,12 +105,6 @@ template("ace_osal_android_source_set") {
       "websocket_manager.cpp",
       "download_manager_android.cpp",
     ]
-
-    # Older ACE branches still compile the common AnrThread source.
-    if (defined(ace_use_android_osal_anr_thread) &&
-        ace_use_android_osal_anr_thread) {
-      sources += [ "anr_thread.cpp" ]
-    }
 
     include_dirs = [
       "$ace_root/adapter/android/entrance/java/jni",
