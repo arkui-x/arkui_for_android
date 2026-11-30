@@ -80,10 +80,9 @@ std::string MakeTempFilePath(const std::string& filePath)
     std::string dir = (lastPos == std::string::npos) ? std::string(".") : filePath.substr(0, lastPos);
     std::string fileName = (lastPos == std::string::npos) ? filePath : filePath.substr(lastPos + 1);
     if (fileName.size() > TEMP_FILE_NAME_MAX_LEN) {
-        char suffix[16] = { 0 };
-        int suffixLen = snprintf(suffix, sizeof(suffix), "-%08x",
-            static_cast<uint32_t>(std::hash<std::string>()(fileName)));
-        fileName = fileName.substr(0, TEMP_FILE_NAME_MAX_LEN - suffixLen) + suffix;
+        const std::string hashText = std::to_string(static_cast<uint32_t>(std::hash<std::string>()(fileName)));
+        const std::string suffix = "-" + hashText;
+        fileName = fileName.substr(0, TEMP_FILE_NAME_MAX_LEN - suffix.size()) + suffix;
     }
     return dir + "/." + fileName + "." + std::to_string(getpid()) + ".tmp";
 }
