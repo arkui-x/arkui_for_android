@@ -19,6 +19,7 @@ if (target_os == "android") {
   android_platform = {
     name = "android"
     cross_platform_support = true
+    has_osal_anr_thread = true
     config = {
       import("config.gni")
     }
