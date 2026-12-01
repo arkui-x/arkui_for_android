@@ -138,6 +138,12 @@ public class StageApplicationDelegate {
 
     private static final int ASSET_COPY_BUFFER_SIZE = 64 * 1024;
 
+    private static final String TEMP_FILE_PREFIX = "arkuix_";
+
+    private static final String TEMP_FILE_SUFFIX = ".tmp";
+
+    private static final long STALE_TEMP_FILE_MILLIS = 10 * 60 * 1000L;
+
     private static boolean isInitialized = false;
 
     private static boolean isCopyNativeLibs = false;
@@ -559,6 +565,7 @@ public class StageApplicationDelegate {
             return;
         }
         copyModuleResources(moduleResources);
+        removeStaleTempFiles(stageApplication.getApplicationContext().getFilesDir());
         saveVersionCode(sharedPreferences, versionCode);
     }
 
@@ -647,6 +654,7 @@ public class StageApplicationDelegate {
     private void copyFilesFromAssets(String assetsPath, String savePath, byte[] buffer) {
         InputStream is = null;
         FileOutputStream fos = null;
+        File tempFile = null;
         try {
             String[] fileNames;
             try {
@@ -672,12 +680,17 @@ public class StageApplicationDelegate {
                     ALog.w(LOG_TAG, "asset file not found, skip: " + e.getMessage());
                     return;
                 }
-                fos = new FileOutputStream(file);
+                tempFile = createTempFile(file);
+                fos = new FileOutputStream(tempFile);
                 int byteCount = 0;
                 while ((byteCount = is.read(buffer)) != -1) {
                     fos.write(buffer, 0, byteCount);
                 }
                 fos.flush();
+                fos.close();
+                fos = null;
+                replaceFile(tempFile, file);
+                tempFile = null;
             }
         } catch (IOException e) {
             ALog.e(LOG_TAG, "read or write data err: " + e.getMessage());
@@ -685,6 +698,79 @@ public class StageApplicationDelegate {
         } finally {
             closeStreamQuietly(is, "InputStream");
             closeStreamQuietly(fos, "FileOutputStream");
+            deleteFileQuietly(tempFile);
+        }
+    }
+
+    private static File createTempFile(File file) {
+        File parent = file.getAbsoluteFile().getParentFile();
+        return new File(parent, TEMP_FILE_PREFIX + Process.myPid() + TEMP_FILE_SUFFIX);
+    }
+
+    private static void replaceFile(File tempFile, File file) throws IOException {
+        if (!tempFile.renameTo(file)) {
+            throw new IOException("rename temp file failed: " + file.getPath());
+        }
+    }
+
+    private static void deleteFileQuietly(File file) {
+        if (file == null) {
+            return;
+        }
+        if (file.exists() && !file.delete()) {
+            ALog.e(LOG_TAG, "delete temp file failed: " + file.getPath());
+        }
+    }
+
+    private static void removeStaleTempFiles(File filesDir) {
+        long now = System.currentTimeMillis();
+        removeStaleTempFiles(new File(filesDir, ASSETS_SUB_PATH), now);
+        removeStaleTempFiles(new File(filesDir.getPath() + "/stub"), now);
+    }
+
+    private static void removeStaleTempFiles(File dir, long now) {
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            if (file.isDirectory()) {
+                removeStaleTempFiles(file, now);
+            } else if (isStaleTempFile(file, now)) {
+                deleteFileQuietly(file);
+            }
+        }
+    }
+
+    private static boolean isStaleTempFile(File file, long now) {
+        int pid = getTempFilePid(file.getName());
+        if (pid < 0 || pid == Process.myPid()) {
+            return false;
+        }
+        return file.lastModified() + STALE_TEMP_FILE_MILLIS <= now;
+    }
+
+    private static int getTempFilePid(String name) {
+        if (!name.endsWith(TEMP_FILE_SUFFIX)) {
+            return -1;
+        }
+        int end = name.length() - TEMP_FILE_SUFFIX.length();
+        int start = end;
+        while (start > 0 && Character.isDigit(name.charAt(start - 1))) {
+            start--;
+        }
+        if (start == end) {
+            return -1;
+        }
+        boolean isResourceTemp = name.startsWith(TEMP_FILE_PREFIX) && start == TEMP_FILE_PREFIX.length();
+        boolean isModuleTemp = name.charAt(0) == '.' && start > 1 && name.charAt(start - 1) == '.';
+        if (!isResourceTemp && !isModuleTemp) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(name.substring(start, end));
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 
@@ -943,27 +1029,25 @@ public class StageApplicationDelegate {
             return destPath;
         }
 
-        if (destFile.exists() && !destFile.delete()) {
-            ALog.e(LOG_TAG, "extractStubAnFromApk failed to delete existing file: " + destPath);
-            return null;
-        }
-
+        File tempFile = new File(destDir, TEMP_FILE_PREFIX + Process.myPid() + TEMP_FILE_SUFFIX);
         String assetPath = ASSETS_SUB_PATH + "/stub/" + archDir + "/stub.an";
         try (InputStream is = context.getAssets().open(assetPath);
-            FileOutputStream fos = new FileOutputStream(destPath)) {
+            FileOutputStream fos = new FileOutputStream(tempFile)) {
             byte[] buffer = new byte[ASSET_COPY_BUFFER_SIZE];
             int len;
             while ((len = is.read(buffer)) != -1) {
                 fos.write(buffer, 0, len);
             }
             fos.flush();
+            fos.close();
+            replaceFile(tempFile, destFile);
             if (sharedPreferences != null && versionCode != DEFAULT_VERSION_CODE) {
                 sharedPreferences.edit().putInt(STUB_VERSION_CODE, versionCode).commit();
             }
             return destPath;
         } catch (IOException e) {
             ALog.e(LOG_TAG, "extractStubAnFromApk failed, assetPath=" + assetPath + ", error: " + e.getMessage());
-            destFile.delete();
+            deleteFileQuietly(tempFile);
             return null;
         }
     }
