@@ -136,7 +136,7 @@ public class StageApplicationDelegate {
 
     private static final int COUNT_ZERO = 0;
 
-    private static final int STUB_COPY_BUFFER_SIZE = 8192;
+    private static final int ASSET_COPY_BUFFER_SIZE = 64 * 1024;
 
     private static final String TEMP_FILE_PREFIX = "arkuix_";
 
@@ -610,8 +610,9 @@ public class StageApplicationDelegate {
     private void copyModuleResources(List<String> moduleResources) {
         String destDir = stageApplication.getApplicationContext().getFilesDir().getPath()
                 + "/" + ASSETS_SUB_PATH;
+        byte[] buffer = new byte[ASSET_COPY_BUFFER_SIZE];
         for (String resourceName : moduleResources) {
-            copyFilesFromAssets(ASSETS_SUB_PATH + "/" + resourceName, destDir + "/" + resourceName);
+            copyFilesFromAssets(ASSETS_SUB_PATH + "/" + resourceName, destDir + "/" + resourceName, buffer);
         }
     }
 
@@ -648,8 +649,9 @@ public class StageApplicationDelegate {
      *
      * @param assetsPath the path in the assets directory
      * @param savePath   the destination path for the copy
+     * @param buffer     the buffer shared by this resource copy pass
      */
-    private void copyFilesFromAssets(String assetsPath, String savePath) {
+    private void copyFilesFromAssets(String assetsPath, String savePath, byte[] buffer) {
         InputStream is = null;
         FileOutputStream fos = null;
         File tempFile = null;
@@ -669,7 +671,7 @@ public class StageApplicationDelegate {
                     file.mkdirs();
                 }
                 for (String fileName : fileNames) {
-                    copyFilesFromAssets(assetsPath + "/" + fileName, savePath + "/" + fileName);
+                    copyFilesFromAssets(assetsPath + "/" + fileName, savePath + "/" + fileName, buffer);
                 }
             } else {
                 try {
@@ -680,7 +682,6 @@ public class StageApplicationDelegate {
                 }
                 tempFile = createTempFile(file);
                 fos = new FileOutputStream(tempFile);
-                byte[] buffer = new byte[1024];
                 int byteCount = 0;
                 while ((byteCount = is.read(buffer)) != -1) {
                     fos.write(buffer, 0, byteCount);
@@ -1032,7 +1033,7 @@ public class StageApplicationDelegate {
         String assetPath = ASSETS_SUB_PATH + "/stub/" + archDir + "/stub.an";
         try (InputStream is = context.getAssets().open(assetPath);
             FileOutputStream fos = new FileOutputStream(tempFile)) {
-            byte[] buffer = new byte[STUB_COPY_BUFFER_SIZE];
+            byte[] buffer = new byte[ASSET_COPY_BUFFER_SIZE];
             int len;
             while ((len = is.read(buffer)) != -1) {
                 fos.write(buffer, 0, len);
