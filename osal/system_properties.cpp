@@ -59,6 +59,7 @@ bool SystemProperties::rosenBackendEnabled_ = true;
 bool SystemProperties::downloadByNetworkEnabled_ = true;
 bool SystemProperties::recycleImageEnabled_ = false;
 bool SystemProperties::navigationImageRecycleEnabled_ = false;
+bool SystemProperties::tabsImageRecycleEnabled_ = false;
 bool SystemProperties::imageReleaseManageObjectEnabled_ = false;
 bool SystemProperties::svgCacheSkipEnabled_ = false;
 bool SystemProperties::isHookModeEnabled_ = false;

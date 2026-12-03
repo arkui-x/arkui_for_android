@@ -3733,6 +3733,7 @@
       vtable?for?OHOS::Ace::NG::SelectableContainerPattern;
       OHOS::Ace::NG::Scrollable::IsStopped*;
       "OHOS::Ace::NG::Scrollable::IsItemSnapTracking() const";
+      "OHOS::Ace::NG::Scrollable::RetargetItemSnapContent(float)";
       OHOS::Ace::NG::ScrollBarPattern::*;
       virtual?thunk?to?OHOS::Ace::NG::ScrollBarPattern::*;
       VTT?for?OHOS::Ace::NG::ScrollBarPattern;
@@ -4906,8 +4907,8 @@
       "OHOS::Ace::TaihangOptimizer::CheckSwiperPageValid(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
       "OHOS::Ace::ResSchedReport::GetInstance()";
       "OHOS::Ace::ResSchedReport::HandleSwiperChange(std::__ndk1::unordered_map<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> >, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> >, std::__ndk1::hash<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > >, std::__ndk1::equal_to<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > >, std::__ndk1::allocator<std::__ndk1::pair<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > > > >&)";
-      "OHOS::Ace::NG::ContentChangeManager::OnTransitionAdded(int)";
-      "OHOS::Ace::NG::ContentChangeManager::OnTransitionRemoved(int)";
+      "OHOS::Ace::NG::ContentChangeManager::OnTransitionAdded(int, OHOS::Ace::InspectorTreeActivity)";
+      "OHOS::Ace::NG::ContentChangeManager::OnTransitionRemoved(int, OHOS::Ace::InspectorTreeActivity)";
       "OHOS::Ace::NG::ContentChangeManager::OnSwiperScrollStart(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&)";
       "OHOS::Ace::NG::ContentChangeManager::OnSwiperScrollEnd(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&)";
       "OHOS::Ace::AceScopedTraceCommercial::AceScopedTraceCommercial(char const*, ...)";
@@ -5061,6 +5062,10 @@
       "vtable for OHOS::Rosen::RSRenderProperty<std::__ndk1::shared_ptr<OHOS::Media::PixelMap> >";
       "vtable for OHOS::Rosen::RSRenderProperty<std::__ndk1::shared_ptr<OHOS::Rosen::RSNGRenderShapeBase> >";
       "OHOS::Rosen::RSMarshallingHelper::Marshalling(OHOS::Parcel&, short const&)";
+      "OHOS::Rosen::RSMarshallingHelper::Marshalling(OHOS::Parcel&, unsigned int const&)";
+      "OHOS::Rosen::RSMarshallingHelper::Marshalling(OHOS::Parcel&, int const&)";
+      "OHOS::Rosen::RSMarshallingHelper::Unmarshalling(OHOS::Parcel&, unsigned int&)";
+      "OHOS::Rosen::RSMarshallingHelper::Unmarshalling(OHOS::Parcel&, int&)";
       "bool OHOS::Rosen::RSMarshallingHelper::Marshalling<float>(OHOS::Parcel&, std::__ndk1::shared_ptr<OHOS::Rosen::RSRenderAnimatableProperty<float> > const&)";
       "bool OHOS::Rosen::RSMarshallingHelper::Marshalling<OHOS::Rosen::Vector3<float> >(OHOS::Parcel&, std::__ndk1::shared_ptr<OHOS::Rosen::RSRenderAnimatableProperty<OHOS::Rosen::Vector3<float> > > const&)";
       "bool OHOS::Rosen::RSMarshallingHelper::Marshalling<std::__ndk1::shared_ptr<OHOS::Media::PixelMap> >(OHOS::Parcel&, std::__ndk1::shared_ptr<OHOS::Rosen::RSRenderProperty<std::__ndk1::shared_ptr<OHOS::Media::PixelMap> > > const&)";
@@ -5222,6 +5227,7 @@
       "OHOS::Ace::NG::ScrollableUtils::RecycleItemsOutOfBoundary(OHOS::Ace::Axis, float, int, int, OHOS::Ace::NG::LayoutWrapper*)";
       "OHOS::Ace::NG::ScrollableUtils::ResolveEffectiveDefaultContentClip(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&, OHOS::Ace::NG::ScrollablePaintProperty const*)";
       "OHOS::Ace::NG::ScrollableUtils::UpdateCachedItemDecodeState(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&, bool)";
+      "OHOS::Ace::NG::ScrollableUtils::UpdateCachedItemDecodeState(OHOS::Ace::RefPtr<OHOS::Ace::NG::UINode> const&, bool)";
       "OHOS::Ace::NG::ScrollBarProxy::StopScrollBarAnimator(bool) const";
       "OHOS::Ace::NG::SelectableContainerPattern::ApplyEditModeToVisibleItems()";
  	  "OHOS::Ace::NG::SelectableContainerPattern::ClearSelectedZone()";
