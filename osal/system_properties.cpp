@@ -214,6 +214,11 @@ bool SystemProperties::GetLayoutDetectEnabled()
     return false;
 }
 
+std::string SystemProperties::GetImageMemStrategyParam(const std::string&)
+{
+    return std::string();
+}
+
 bool SystemProperties::IsSyscapExist(const char* cap)
 {
     return false;
