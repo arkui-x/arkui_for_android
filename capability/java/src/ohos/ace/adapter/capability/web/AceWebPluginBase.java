@@ -363,6 +363,20 @@ public abstract class AceWebPluginBase extends AceResourcePlugin {
     }
 
     /**
+     * This is called to get the last javascript proxy calling frame url by id.
+     *
+     * @param id id of object
+     * @return url of the frame that last called the javascript proxy
+     */
+    public String getLastJavascriptProxyCallingFrameUrl(long id) {
+        AceWebBase webBase = objectMap.get(id);
+        if (webBase != null) {
+            return webBase.getLastJavascriptProxyCallingFrameUrl();
+        }
+        return "";
+    }
+
+    /**
      * This is called to forward by id.
      *
      * @param id id of object

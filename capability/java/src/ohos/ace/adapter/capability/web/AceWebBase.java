@@ -1205,6 +1205,18 @@ public abstract class AceWebBase {
     public abstract String getUrl();
 
     /**
+     * Get the url of the page that was loaded when the javascript proxy was last invoked on this
+     * web component. The url comes from the native navigation state, so page scripts can not
+     * forge it. As the proxy bridge is reachable from every frame of the page, the url is the one
+     * of the top-level page, whichever frame of it performed the call.
+     *
+     * @return The url at the last javascript proxy call, empty if none.
+     */
+    public String getLastJavascriptProxyCallingFrameUrl() {
+        return "";
+    }
+
+    /**
      * Evaluates the given JavaScript code in the context of the current page.
      *
      * @param script The JavaScript code to be evaluated.
