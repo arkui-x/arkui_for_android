@@ -323,6 +323,7 @@
       "OHOS::Ace::NG::GestureEventHub::AddPanEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::PanEvent> const&, OHOS::Ace::PanDirection, int, OHOS::Ace::Dimension, double)";
       "OHOS::Ace::NG::GestureEventHub::SetIsAllowMouse(bool) const";
       "OHOS::Ace::NG::GestureEventHub::SetOnGestureJudgeNativeBegin(std::__ndk1::function<OHOS::Ace::GestureJudgeResult (OHOS::Ace::RefPtr<OHOS::Ace::NG::GestureInfo> const&, std::__ndk1::shared_ptr<OHOS::Ace::BaseGestureEvent> const&)>&&)";
+      "OHOS::Ace::NG::GestureEventHub::SetShouldBuildinRecognizerParallelWithFunc(std::__ndk1::function<OHOS::Ace::RefPtr<OHOS::Ace::NG::NGGestureRecognizer> (OHOS::Ace::RefPtr<OHOS::Ace::NG::NGGestureRecognizer> const&, std::__ndk1::vector<OHOS::Ace::RefPtr<OHOS::Ace::NG::NGGestureRecognizer>, std::__ndk1::allocator<OHOS::Ace::RefPtr<OHOS::Ace::NG::NGGestureRecognizer> > > const&)>&&)";
       "OHOS::Ace::NG::GestureEventHub::AddPanEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::PanEvent> const&, OHOS::Ace::PanDirection, int, std::__ndk1::unordered_map<OHOS::Ace::SourceTool, double, std::__ndk1::hash<OHOS::Ace::SourceTool>, std::__ndk1::equal_to<OHOS::Ace::SourceTool>, std::__ndk1::allocator<std::__ndk1::pair<OHOS::Ace::SourceTool const, double> > >, double)";
       "OHOS::Ace::NG::GestureEventHub::HasDragEvent() const";
       "OHOS::Ace::NG::GestureEventHub::RemovePanEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::PanEvent> const&)";
@@ -822,6 +823,7 @@
       "OHOS::Ace::NG::UINode::ClearSubtreeLayoutAlgorithm(bool, bool)";
       "OHOS::Ace::NG::UINode::SetGeometryTransitionInRecursive(bool)";
       "OHOS::Ace::NG::UINode::GetInspectorValue()";
+      "OHOS::Ace::NG::UINode::GetIsRootBuilderNode() const";
       "OHOS::Ace::NG::UINode::NotifyWebPattern(bool)";
       "OHOS::Ace::NG::UINode::NotifyChange(int, int, long, OHOS::Ace::NG::UINode::NotificationType)";
       "OHOS::Ace::NG::UINode::OnGenerateOneDepthVisibleFrameWithTransition(std::__ndk1::vector<OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode>, std::__ndk1::allocator<OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> > >&)";
@@ -1755,6 +1757,7 @@
       "OHOS::Ace::NG::PipelineContext::RegisterSurfaceChangedCallback(std::__ndk1::function<void (int, int, int, int, OHOS::Ace::WindowSizeChangeReason)>&&)";
       "OHOS::Ace::NG::PipelineContext::ReportOverlayNodeMaterialArea(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
       "OHOS::Ace::NG::PipelineContext::ReportPageContextStats(int, OHOS::Ace::NG::PageLogContainerType, int)";
+      "OHOS::Ace::NG::PipelineContext::ReportXComponentNodePath(OHOS::Ace::WeakPtr<OHOS::Ace::NG::FrameNode> const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&) const";
       "OHOS::Ace::NG::PipelineContext::GetCurrentContextSafelyWithCheck()";
       "OHOS::Ace::NG::PipelineContext::RemoveWindowFocusChangedCallback(int)";
       "OHOS::Ace::NG::PipelineContext::AddWindowFocusChangedCallback(int)";
@@ -1950,6 +1953,7 @@
       "panda::JSValueRef::IntegerValue(panda::ecmascript::EcmaVM const*)";
       "panda::JSValueRef::Undefined(panda::ecmascript::EcmaVM const*)";
       "panda::JSValueRef::IsString(panda::ecmascript::EcmaVM const*)";
+      "panda::JSValueRef::IsStrictEquals(panda::ecmascript::EcmaVM const*, panda::Local<panda::JSValueRef>)";
       "panda::JSValueRef::ToString(panda::ecmascript::EcmaVM const*)";
       "panda::JSValueRef::IsNativePointer(panda::ecmascript::EcmaVM const*)";
       "panda::JSValueRef::ToNativePointer(panda::ecmascript::EcmaVM const*)";
@@ -2883,6 +2887,7 @@
       "OHOS::Ace::NG::TokenThemeStorage::GetInstance()";
       "OHOS::Ace::NG::TokenThemeStorage::GetDefaultTheme()";
       "OHOS::Ace::NG::TokenThemeStorage::GetTheme(int)";
+      "OHOS::Ace::NG::TokenThemeStorage::GetIsThemeColorSetByUser(int, bool, int) const";
       "OHOS::Ace::NG::TokenThemeStorage::ObtainSystemTheme(OHOS::Ace::ColorMode)";
       "VTT for OHOS::Ace::NG::ToggleButtonPattern";
       "vtable for OHOS::Ace::NG::ToggleButtonPattern";
@@ -3321,6 +3326,7 @@
       "OHOS::Ace::NG::CommonBridge::SetWidth(panda::JsiRuntimeCallInfo*)";
       "OHOS::Ace::NG::CommonBridge::ResetWidth(panda::JsiRuntimeCallInfo*)";
       "OHOS::Ace::NG::CommonBridge::CreateChangeValueInfoObj(panda::ecmascript::EcmaVM*, OHOS::Ace::ChangeValueInfo const&)";
+      "OHOS::Ace::NG::CommonBridge::CreateRecognizerObject(panda::ecmascript::EcmaVM*, OHOS::Ace::RefPtr<OHOS::Ace::NG::NGGestureRecognizer> const&)";
       "OHOS::Ace::NG::CommonBridge::ResetTransitionPassThrough(panda::JsiRuntimeCallInfo*)";
       "OHOS::Ace::NG::CommonBridge::SetBackgroundColor(panda::JsiRuntimeCallInfo*)";
       "OHOS::Ace::NG::CommandResult::Success()";
@@ -3514,7 +3520,8 @@
       "OHOS::Ace::NG::StickyHeaderPattern::NotifyStickyHeaderChange()";
       "OHOS::Ace::NG::StickyHeaderPattern::PublishNextStickyHeaderGap(std::__ndk1::optional<float> const&)";
       "OHOS::Ace::NG::StickyHeaderPattern::SetSticky(OHOS::Ace::NG::StickyStyle)";
-      "OHOS::Ace::NG::StickyHeaderPattern::SetEdgeGeometry(OHOS::Ace::NG::OffsetT<float> const&, float, std::__ndk1::optional<float>)";
+      "OHOS::Ace::NG::StickyHeaderPattern::SetEdgeGeometry(OHOS::Ace::NG::OffsetT<float> const&, float, std::__ndk1::optional<float>, std::__ndk1::optional<float>)";
+      "OHOS::Ace::NG::StickyHeaderPattern::UpdateStickyEdgePositions(float, float, bool, float, float)";
       "OHOS::Ace::NG::StickyHeaderPattern::UpdateStickyEdgePositions(float, float)";
       "OHOS::Ace::Alignment::GetAlignmentStr(OHOS::Ace::TextDirection) const";
       "OHOS::Ace::Alignment::GetAlignment(OHOS::Ace::TextDirection, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
@@ -3822,6 +3829,9 @@
       "OHOS::Ace::NG::ScrollPlaceholderManager::RecordDeferral(int, int, OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&)";
       "OHOS::Ace::NG::ScrollPlaceholderManager::SetHostVisibleRange(int, int, int)";
       "OHOS::Ace::NG::ScrollPlaceholderManager::SetPostFlushCallback(int, std::__ndk1::function<void ()>)";
+      "OHOS::Ace::NG::scroll_placeholder_mount::CreatePlaceholderShellNode(OHOS::Ace::NG::ScrollPlaceholderOptions const&, OHOS::Ace::RefPtr<OHOS::Ace::NG::ScrollPlaceholderManager> const&, OHOS::Ace::RefPtr<OHOS::Ace::NG::Pattern> const&)";
+      "OHOS::Ace::NG::scroll_placeholder_mount::MountPlaceholderShellOnHost(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&, OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&)";
+      "OHOS::Ace::NG::scroll_placeholder_mount::LogScrollPlaceholderShellState(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&, int, OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&)";
       "OHOS::Ace::UIObserverStore::GetRenderStore()";
 
 
@@ -3960,6 +3970,18 @@
       "OHOS::Ace::NG::DatePickerPattern::GetFormatString(OHOS::Ace::PickerDateF)";
       "OHOS::Ace::DateTimeSequence::GetAmPmTimeOrder(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
       "OHOS::Ace::DateTimeSequence::GetDateOrder(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
+      "OHOS::Ace::DateTimeLocalization::FormatDateTime(OHOS::Ace::DateTime, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
+      "OHOS::Ace::DateTimeLocalization::FormatDuration(unsigned int, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
+      "OHOS::Ace::DateTimeLocalization::FormatDurationLocalized(unsigned int, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
+      "OHOS::Ace::DateTimeLocalization::FormatDateTimeMatchHourField(OHOS::Ace::DateTime, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
+      "OHOS::Ace::DateTimeLocalization::GetAmPmStrings()";
+      "OHOS::Ace::DateTimeLocalization::GetLunarDate(OHOS::Ace::Date)";
+      "OHOS::Ace::DateTimeLocalization::GetLunarDay(unsigned int)";
+      "OHOS::Ace::DateTimeLocalization::GetLunarMonth(unsigned int, bool)";
+      "OHOS::Ace::DateTimeLocalization::GetMonths(bool, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
+      "OHOS::Ace::DateTimeLocalization::GetWeekdays(bool)";
+      "OHOS::Ace::DateTimeLocalization::GetDateOrder(std::__ndk1::vector<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> >, std::__ndk1::allocator<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > > >&)";
+      "OHOS::Ace::DateTimeLocalization::TimeUnitFormat(double, OHOS::Ace::TimeUnitStyle, OHOS::Ace::MeasureFormatStyle)";
       "OHOS::Ace::LunarCalculator::LUNAR_INFO";
       "OHOS::Ace::DatePickerModel::GetInstance()";
       "OHOS::Ace::DatePickerDialogModel::GetInstance()";
@@ -4852,6 +4874,7 @@
       "OHOS::Ace::NG::PipelineContext::AddNodesToNotifyMemoryLevel(int)";
       "OHOS::Ace::NG::PipelineContext::FlushDirtyNodeUpdate()";
       "OHOS::Ace::NG::PipelineContext::IsImmersiveStrategySet(OHOS::Ace::ImmersiveStrategy) const";
+      "OHOS::Ace::NG::PipelineContext::IsXComponentNodePathEnable() const";
       "OHOS::Ace::NG::UINode::DetachFromMainTreeByPreMakeFlag()";
       "OHOS::Ace::NG::UINode::DetachFromMainTree(bool, bool)";
       "OHOS::Ace::NG::GestureEventHub::DumpVelocityInfoFroPanEvent(int)";
