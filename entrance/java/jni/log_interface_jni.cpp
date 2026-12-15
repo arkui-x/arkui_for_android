@@ -43,7 +43,7 @@ static const char START_F_PARAM[] = "(Ljava/lang/String;Ljava/lang/String;)V";
 } // namespace
 std::shared_mutex g_logInterfaceJniLock;
 LogInterface LogInterfaceJni::logInterface_;
-OHOS::Ace::LogLevel LogInterfaceJni::currentLogLevel = OHOS::Ace::LogLevel::ERROR;
+std::optional<OHOS::Ace::LogLevel> LogInterfaceJni::currentLogLevel;
 
 void LogInterfaceJni::SetLogger(JNIEnv* env, jobject jobjLogger)
 {
@@ -83,6 +83,7 @@ void LogInterfaceJni::SetLogger(JNIEnv* env, jobject jobjLogger)
 
 void LogInterfaceJni::SetLevel(jint level)
 {
+    std::unique_lock<std::shared_mutex> lock(g_logInterfaceJniLock);
     LogInterfaceJni::currentLogLevel = static_cast<OHOS::Ace::LogLevel>(level);
 }
 
