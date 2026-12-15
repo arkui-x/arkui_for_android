@@ -175,9 +175,8 @@ struct PreloadedModuleAbc {
 
     ~PreloadedModuleAbc()
     {
-        // A late reader can release the last reference on the UI thread.
-        // Keep the cost of discarding a large allocation on the preload thread.
-        if (bytes.size() < BYTES_PER_MIB || gettid() != preloadTid_) {
+        // Late readers, failed reads and cache replacements use ordinary vector destruction.
+        if (bytes.size() < BYTES_PER_MIB || !releasingExpired) {
             return;
         }
 #if defined(__aarch64__)
@@ -192,11 +191,12 @@ struct PreloadedModuleAbc {
         errno = savedErrno;
     }
 
+    // Only the thread clearing expired entries can opt into discarding pages.
+    // A numeric thread ID could be reused after the preload thread exits.
+    inline static thread_local bool releasingExpired = false;
     std::vector<uint8_t> bytes;
 
 private:
-    const pid_t preloadTid_ = gettid();
-
     void DiscardPages()
     {
         const long pageSize = sysconf(_SC_PAGESIZE);
@@ -777,20 +777,24 @@ void StageAssetProvider::ReleaseModuleAbc()
     bool hasEntries;
     do {
         sleep(MODULE_ABC_RELEASE_CHECK_SECONDS);
-        // Destroy expired buffers after releasing the cache lock.
-        std::vector<std::shared_ptr<ModuleAbcEntry>> expired;
-        std::lock_guard<std::mutex> lock(moduleAbcMutex_);
-        // ready and releaseTimeMs are written by this thread only.
-        int64_t now = MonotonicTimeMs();
-        for (auto it = moduleAbcEntries_.begin(); it != moduleAbcEntries_.end();) {
-            if (it->second->ready && it->second->releaseTimeMs <= now) {
-                expired.emplace_back(std::move(it->second));
-                it = moduleAbcEntries_.erase(it);
-            } else {
-                ++it;
+        decltype(moduleAbcEntries_) expired;
+        {
+            std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+            // ready and releaseTimeMs are written by this thread only.
+            int64_t now = MonotonicTimeMs();
+            for (auto it = moduleAbcEntries_.begin(); it != moduleAbcEntries_.end();) {
+                if (it->second->ready && it->second->releaseTimeMs <= now) {
+                    // Transfer the existing node without allocating or destroying a buffer under the lock.
+                    expired.insert(moduleAbcEntries_.extract(it++));
+                } else {
+                    ++it;
+                }
             }
+            hasEntries = !moduleAbcEntries_.empty();
         }
-        hasEntries = !moduleAbcEntries_.empty();
+        PreloadedModuleAbc::releasingExpired = true;
+        expired.clear();
+        PreloadedModuleAbc::releasingExpired = false;
     } while (hasEntries);
 }
 
