@@ -173,7 +173,7 @@ public class StageFragment extends Fragment implements KeyboardHeightObserver {
         fragmentDelegate = new StageFragmentDelegate();
         fragmentDelegate.attachStageFragment(getInstanceName(), this);
         Trace.beginSection("createWindowView");
-        windowView = WindowViewBuilder.makeWindowViewAosp(this.getActivity(), instanceId, true);
+        windowView = WindowViewBuilder.makeWindowViewAosp(this.getActivity(), instanceId, isUseSurfaceView());
         windowView.setInstanceId(instanceId);
         Trace.endSection();
 
@@ -201,6 +201,15 @@ public class StageFragment extends Fragment implements KeyboardHeightObserver {
                 keyboardHeightProvider.start();
             }
         });
+    }
+
+    /**
+     * Set use surface view or texture view.
+     *
+     * @return If true create surface view else create texture view.
+     */
+    public boolean isUseSurfaceView() {
+        return true;
     }
 
     @Override
