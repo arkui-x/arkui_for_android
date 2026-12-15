@@ -27,6 +27,7 @@
 #include <iostream>
 #include <pthread.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -167,19 +168,67 @@ std::vector<std::pair<uint64_t, std::string>> CollectModuleAbcCandidates(
     return candidates;
 }
 
+// A large freed vector can stay resident in the native allocator. Discard only pages
+// entirely inside this preload, and only after the last shared reader has released it.
+struct PreloadedModuleAbc {
+    explicit PreloadedModuleAbc(size_t length) : bytes(length) {}
+
+    ~PreloadedModuleAbc()
+    {
+        // A late reader can release the last reference on the UI thread.
+        // Keep the cost of discarding a large allocation on the preload thread.
+        if (bytes.size() < BYTES_PER_MIB || gettid() != preloadTid_) {
+            return;
+        }
+#if defined(__aarch64__)
+        // Discarding tagged pages can reset their allocation tags before the allocator frees them.
+        constexpr size_t TAG_SHIFT = 56;
+        if ((reinterpret_cast<uintptr_t>(bytes.data()) >> TAG_SHIFT) != 0) {
+            return;
+        }
+#endif
+        const int savedErrno = errno;
+        DiscardPages();
+        errno = savedErrno;
+    }
+
+    std::vector<uint8_t> bytes;
+
+private:
+    const pid_t preloadTid_ = gettid();
+
+    void DiscardPages()
+    {
+        const long pageSize = sysconf(_SC_PAGESIZE);
+        if (pageSize <= 0) {
+            return;
+        }
+        const size_t page = static_cast<size_t>(pageSize);
+        const size_t offset = (page - reinterpret_cast<uintptr_t>(bytes.data()) % page) % page;
+        if (offset >= bytes.size()) {
+            return;
+        }
+        const size_t length = (bytes.size() - offset) / page * page;
+        if (length > 0) {
+            // Best effort only. The vector still releases its allocation in the usual way.
+            (void)madvise(bytes.data() + offset, length, MADV_DONTNEED);
+        }
+    }
+};
+
 // Read directly into the final allocation, without retaining a second full-size inflated asset.
 std::shared_ptr<std::vector<uint8_t>> ReadModuleAbc(AAsset* asset, size_t length)
 {
-    auto buffer = std::make_shared<std::vector<uint8_t>>(length);
+    auto storage = std::make_shared<PreloadedModuleAbc>(length);
     size_t offset = 0;
     while (offset < length) {
-        int count = AAsset_read(asset, buffer->data() + offset, length - offset);
+        int count = AAsset_read(asset, storage->bytes.data() + offset, length - offset);
         if (count <= 0 || static_cast<size_t>(count) > length - offset) {
             return nullptr;
         }
         offset += static_cast<size_t>(count);
     }
-    return buffer;
+    return std::shared_ptr<std::vector<uint8_t>>(storage, &storage->bytes);
 }
 
 // The name of the current process, for example "<package>" or "<package>:<service>".
@@ -283,9 +332,10 @@ void StageAssetProvider::SetAssetManager(JNIEnv* env, jobject assetManager)
     AAssetManager* newPackageAssets = assetManager == nullptr ? nullptr : AAssetManager_fromJava(env, assetManager);
     // Publish both sources together. Directory providers retain their own Java manager,
     // so a cache miss after a switch must not reuse a provider for the previous package.
+    decltype(moduleAbcEntries_) retired;
     std::scoped_lock lock(moduleAbcMutex_, assetProvidersMutex_);
     if (packageAssets_ != newPackageAssets) {
-        moduleAbcEntries_.clear();
+        retired.swap(moduleAbcEntries_);
         assetProviders_.clear();
     }
     assetManager_ = std::move(newAssetManager);
@@ -727,11 +777,14 @@ void StageAssetProvider::ReleaseModuleAbc()
     bool hasEntries;
     do {
         sleep(MODULE_ABC_RELEASE_CHECK_SECONDS);
+        // Destroy expired buffers after releasing the cache lock.
+        std::vector<std::shared_ptr<ModuleAbcEntry>> expired;
         std::lock_guard<std::mutex> lock(moduleAbcMutex_);
         // ready and releaseTimeMs are written by this thread only.
         int64_t now = MonotonicTimeMs();
         for (auto it = moduleAbcEntries_.begin(); it != moduleAbcEntries_.end();) {
             if (it->second->ready && it->second->releaseTimeMs <= now) {
+                expired.emplace_back(std::move(it->second));
                 it = moduleAbcEntries_.erase(it);
             } else {
                 ++it;
