@@ -15,9 +15,15 @@
 
 #include "stage_asset_provider.h"
 
+#include <algorithm>
+#include <android/asset_manager_jni.h>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <dirent.h>
+#ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
+#include <dlfcn.h>
+#endif
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -25,8 +31,10 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "ability_context_adapter.h"
 #include "base/log/log.h"
 #include "base/utils/string_utils.h"
 #include "include/core/SkFontMgr.h"
@@ -45,6 +53,7 @@ const std::string MODULE_JSON_NAME = "module.json";
 const std::string ABC_EXTENSION_NAME = ".abc";
 const std::string ABILITY_STAGE_ABC_NAME = "AbilityStage.abc";
 const std::string MODULE_STAGE_ABC_NAME = "modules.abc";
+const std::string ETS_DIR_NAME = "/ets/";
 const std::string TEMP_DIR = "/temp";
 const std::string FILES_DIR = "/files";
 const std::string ARKUI_X_DIR = "/arkui-x";
@@ -73,6 +82,18 @@ const char JSON_OBJECT_END = '}';
 const char JSON_MEMBER_SEPARATOR = ',';
 const size_t JSON_OBJECT_BOUNDARY_LENGTH = 2;
 const size_t TEMP_FILE_NAME_MAX_LEN = 200;
+// Module abc is compressed in the package by default and every load inflates the whole entry on
+// the calling thread. The compressed module abc is inflated ahead on a background thread instead
+// and the result is shared by the loads of one process start.
+constexpr uint64_t MODULE_ABC_PRELOAD_LIMIT_BYTES = 128 * 1024 * 1024;
+constexpr uint64_t MODULE_ABC_PHYSICAL_MEMORY_DIVISOR = 32;
+constexpr int64_t MODULE_ABC_RELEASE_DELAY_MS = 5000;
+constexpr int64_t MODULE_ABC_WAIT_LIMIT_MS = 1000;
+constexpr unsigned int MODULE_ABC_RELEASE_CHECK_SECONDS = 1;
+const char MODULE_ABC_PRELOAD_THREAD_NAME[] = "ArkUIXAbcPreld";
+#ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
+const char ACE_NDK_LIBRARY_NAME[] = "libace_ndk.so";
+#endif
 
 std::string MakeTempFilePath(const std::string& filePath)
 {
@@ -96,7 +117,65 @@ bool ReplaceFileAtomically(const std::string& tempFile, const std::string& newFi
     }
     return true;
 }
+
+bool IsModuleAbcPath(const std::string& relativePath)
+{
+    return relativePath.find(ETS_DIR_NAME) != std::string::npos && relativePath.size() >= ABC_EXTENSION_NAME.size() &&
+           relativePath.compare(
+               relativePath.size() - ABC_EXTENSION_NAME.size(), ABC_EXTENSION_NAME.size(), ABC_EXTENSION_NAME) == 0;
+}
+
+int64_t MonotonicTimeMs()
+{
+    struct timespec now {};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+
+uint64_t ModuleAbcPreloadBudgetBytes()
+{
+    long physicalPages = sysconf(_SC_PHYS_PAGES);
+    long pageSize = sysconf(_SC_PAGE_SIZE);
+    if (physicalPages <= 0 || pageSize <= 0) {
+        return 0;
+    }
+    // These are native buffers, not Java heap objects. Retain at most 1/32 of physical memory and
+    // never more than the absolute limit. A failed query disables preload and retains the old path.
+    uint64_t budgetPages = static_cast<uint64_t>(physicalPages) / MODULE_ABC_PHYSICAL_MEMORY_DIVISOR;
+    return std::min(MODULE_ABC_PRELOAD_LIMIT_BYTES, budgetPages * static_cast<uint64_t>(pageSize));
+}
+
+// Read directly into the final allocation, without retaining a second full-size inflated asset.
+std::shared_ptr<std::vector<uint8_t>> ReadModuleAbc(AAsset* asset, size_t length)
+{
+    auto buffer = std::make_shared<std::vector<uint8_t>>(length);
+    size_t offset = 0;
+    while (offset < length) {
+        int count = AAsset_read(asset, buffer->data() + offset, length - offset);
+        if (count <= 0 || static_cast<size_t>(count) > length - offset) {
+            return nullptr;
+        }
+        offset += static_cast<size_t>(count);
+    }
+    return buffer;
+}
+
+// The name of the current process, for example "<package>" or "<package>:<service>".
+std::string ReadProcessName()
+{
+    std::string processName;
+    std::ifstream cmdline("/proc/self/cmdline");
+    std::getline(cmdline, processName, '\0');
+    return processName;
+}
+
 } // namespace
+struct StageAssetProvider::ModuleAbcPreloadContext {
+    std::shared_ptr<StageAssetProvider> provider;
+    Ace::Platform::JniEnvironment::JavaGlobalRef assetManager;
+    AAssetManager* packageAssets = nullptr;
+    std::vector<std::string> relativePaths;
+};
 std::shared_ptr<StageAssetProvider> StageAssetProvider::instance_ = nullptr;
 std::mutex StageAssetProvider::mutex_;
 StageAssetProvider::StageAssetProvider() : assetManager_(nullptr, nullptr), architecture_(ARCH_ARM64) {}
@@ -123,15 +202,43 @@ void StageAssetProvider::SetAppPath(const std::string& appPath)
 
 void StageAssetProvider::SetAssetsFileRelativePaths(const std::string& path)
 {
-    std::lock_guard<std::mutex> lock(allFilePathMutex_);
-    Ace::StringUtils::StringSplitter(path, ';', allFilePath_);
-    for (auto str : allFilePath_) {
-        LOGI("SetAssetsFileRelativePaths::str : %{public}s", str.c_str());
+    std::vector<std::string> moduleAbcPaths;
+    {
+        std::lock_guard<std::mutex> lock(allFilePathMutex_);
+        Ace::StringUtils::StringSplitter(path, ';', allFilePath_);
+        for (auto str : allFilePath_) {
+            LOGI("SetAssetsFileRelativePaths::str : %{public}s", str.c_str());
+            if (IsModuleAbcPath(str)) {
+                moduleAbcPaths.emplace_back(str);
+            }
+        }
     }
+    std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+    moduleAbcPaths_ = std::move(moduleAbcPaths);
+}
+
+bool StageAssetProvider::CanReuseBundledModule(const std::string& bundleName, const std::string& moduleName)
+{
+    if (bundleName.empty() || moduleName.empty() || arkuiXSandboxDir_.empty()) {
+        return false;
+    }
+    // Keep the original descriptor for sandbox modules. A cache hit would bypass the module
+    // reader's version check. Check both the plain and bundle-qualified update paths.
+    const auto root = arkuiXSandboxDir_ + SEPARATOR;
+    if (access((root + moduleName + SEPARATOR + MODULE_JSON_NAME).c_str(), F_OK) == 0 || errno != ENOENT) {
+        return false;
+    }
+    if (access((root + bundleName + "." + moduleName).c_str(), F_OK) == 0 || errno != ENOENT) {
+        return false;
+    }
+    const auto path = ARKUI_X_DIR.substr(1) + SEPARATOR + moduleName + ETS_DIR_NAME + MODULE_STAGE_ABC_NAME;
+    std::lock_guard<std::mutex> lock(allFilePathMutex_);
+    return std::find(allFilePath_.begin(), allFilePath_.end(), path) != allFilePath_.end();
 }
 
 void StageAssetProvider::RemoveModuleFilePath(const std::string& moduleName)
 {
+    std::lock_guard<std::mutex> lock(allFilePathMutex_);
     const std::string moduleNameMark = SEPARATOR + moduleName + SEPARATOR;
     auto shouldRemove = [moduleNameMark](
                             const std::string& path) { return path.find(moduleNameMark) != std::string::npos; };
@@ -141,8 +248,16 @@ void StageAssetProvider::RemoveModuleFilePath(const std::string& moduleName)
 
 void StageAssetProvider::SetAssetManager(JNIEnv* env, jobject assetManager)
 {
-    assetManager_ = Ace::Platform::JniEnvironment::MakeJavaGlobalRef(
+    auto newAssetManager = Ace::Platform::JniEnvironment::MakeJavaGlobalRef(
         Ace::Platform::JniEnvironment::GetInstance().GetJniEnv(), assetManager);
+    AAssetManager* newPackageAssets = assetManager == nullptr ? nullptr : AAssetManager_fromJava(env, assetManager);
+    // The preload start reads both under the same mutex; its context keeps its own global reference.
+    std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+    if (packageAssets_ != newPackageAssets) {
+        moduleAbcEntries_.clear();
+    }
+    assetManager_ = std::move(newAssetManager);
+    packageAssets_ = newPackageAssets;
 }
 
 jobject StageAssetProvider::GetAssetManager()
@@ -332,8 +447,14 @@ std::list<std::vector<uint8_t>> StageAssetProvider::GetModuleJsonBufferList()
     return bufferList;
 }
 
-std::vector<uint8_t> StageAssetProvider::GetModuleBuffer(
+std::shared_ptr<std::vector<uint8_t>> StageAssetProvider::GetSharedModuleBuffer(
     const std::string& moduleName, std::string& modulePath, bool esmodule)
+{
+    return ReadModuleBuffer(moduleName, modulePath, esmodule, true);
+}
+
+std::shared_ptr<std::vector<uint8_t>> StageAssetProvider::ReadModuleBuffer(
+    const std::string& moduleName, std::string& modulePath, bool esmodule, bool sharePreload)
 {
     std::string fullAbilityName;
     if (esmodule) {
@@ -342,7 +463,7 @@ std::vector<uint8_t> StageAssetProvider::GetModuleBuffer(
         fullAbilityName = ABILITY_STAGE_ABC_NAME;
     }
 
-    std::vector<uint8_t> buffer;
+    auto buffer = std::make_shared<std::vector<uint8_t>>();
     auto dynamicLoadFlag = true;
     std::string moduleNameMark = SEPARATOR + moduleName + SEPARATOR;
 
@@ -366,7 +487,7 @@ std::vector<uint8_t> StageAssetProvider::GetModuleBuffer(
         for (auto& path : fileFullPaths) {
             if (path.find(moduleNameMark) != std::string::npos && path.find(fullAbilityName) != std::string::npos) {
                 modulePath = path;
-                buffer = GetBufferByAppDataPath(path);
+                *buffer = GetBufferByAppDataPath(path);
                 break;
             }
         }
@@ -388,29 +509,32 @@ std::vector<uint8_t> StageAssetProvider::GetModuleBuffer(
             if (path.find(moduleNameMark) != std::string::npos) {
                 modulePath = path;
                 auto lastPos = path.find_last_of('/');
-                std::string fileName = path.substr(lastPos + 1, (int)(path.size()));
-                std::string filePath = path.substr(0, lastPos);
-                auto assetProvider = CreateAndFindAssetProvider(filePath);
-                auto mapping = assetProvider->GetAsMapping(fileName);
-                if (mapping == nullptr) {
-                    LOGE("mapping is nullptr");
-                    continue;
+                buffer = ReadBundledAssetBuffer(path.substr(0, lastPos), path.substr(lastPos + 1), sharePreload);
+                if (!buffer->empty()) {
+                    break;
                 }
-                auto moduleMap = mapping->GetAsset();
-                if (moduleMap == nullptr) {
-                    LOGE("moduleMap is nullptr");
-                    continue;
-                }
-                buffer.assign(&moduleMap[0], &moduleMap[mapping->GetSize()]);
-                break;
             }
         }
     }
     return buffer;
 }
 
-std::vector<uint8_t> StageAssetProvider::GetModuleAbilityBuffer(
+std::vector<uint8_t> StageAssetProvider::GetModuleBuffer(
+    const std::string& moduleName, std::string& modulePath, bool esmodule)
+{
+    auto buffer = ReadModuleBuffer(moduleName, modulePath, esmodule, false);
+    return std::move(*buffer);
+}
+
+std::shared_ptr<std::vector<uint8_t>> StageAssetProvider::GetSharedModuleAbilityBuffer(
     const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule)
+{
+    return ReadModuleAbilityBuffer(moduleName, abilityName, modulePath, esmodule, true);
+}
+
+std::shared_ptr<std::vector<uint8_t>> StageAssetProvider::ReadModuleAbilityBuffer(
+    const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule,
+    bool sharePreload)
 {
     LOGI("Get Module Ability Buffer");
     std::string fullAbilityName;
@@ -421,7 +545,7 @@ std::vector<uint8_t> StageAssetProvider::GetModuleAbilityBuffer(
     }
     fullAbilityName.append(ABC_EXTENSION_NAME);
 
-    std::vector<uint8_t> buffer;
+    auto buffer = std::make_shared<std::vector<uint8_t>>();
     auto dynamicLoadFlag = true;
     std::string moduleNameMark = SEPARATOR + moduleName + SEPARATOR;
     std::vector<std::string> abcPath;
@@ -444,7 +568,7 @@ std::vector<uint8_t> StageAssetProvider::GetModuleAbilityBuffer(
         for (auto& path : fileFullPaths) {
             if (path.find(moduleNameMark) != std::string::npos && path.find(fullAbilityName) != std::string::npos) {
                 modulePath = path;
-                buffer = GetBufferByAppDataPath(path);
+                *buffer = GetBufferByAppDataPath(path);
                 break;
             }
         }
@@ -453,25 +577,21 @@ std::vector<uint8_t> StageAssetProvider::GetModuleAbilityBuffer(
             if (path.find(moduleNameMark) != std::string::npos) {
                 modulePath = path;
                 auto lastPos = path.find_last_of('/');
-                std::string fileName = path.substr(lastPos + 1, path.size());
-                std::string filePath = path.substr(0, lastPos);
-                auto assetProvider = CreateAndFindAssetProvider(filePath);
-                auto mapping = assetProvider->GetAsMapping(fileName);
-                if (mapping == nullptr) {
-                    LOGE("mapping is nullptr");
-                    continue;
+                buffer = ReadBundledAssetBuffer(path.substr(0, lastPos), path.substr(lastPos + 1), sharePreload);
+                if (!buffer->empty()) {
+                    break;
                 }
-                auto moduleMap = mapping->GetAsset();
-                if (moduleMap == nullptr) {
-                    LOGE("moduleMap is nullptr");
-                    continue;
-                }
-                buffer.assign(&moduleMap[0], &moduleMap[mapping->GetSize()]);
-                break;
             }
         }
     }
     return buffer;
+}
+
+std::vector<uint8_t> StageAssetProvider::GetModuleAbilityBuffer(
+    const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule)
+{
+    auto buffer = ReadModuleAbilityBuffer(moduleName, abilityName, modulePath, esmodule, false);
+    return std::move(*buffer);
 }
 
 std::vector<uint8_t> StageAssetProvider::GetAbcPathBuffer(const std::string& abcPath)
@@ -486,23 +606,8 @@ std::vector<uint8_t> StageAssetProvider::GetAbcPathBuffer(const std::string& abc
             }
         }
     }
-    std::vector<uint8_t> buffer;
     auto lastPos = findPath.find_last_of('/');
-    std::string fileName = findPath.substr(lastPos + 1, findPath.size());
-    std::string filePath = findPath.substr(0, lastPos);
-    auto assetProvider = CreateAndFindAssetProvider(filePath);
-    auto mapping = assetProvider->GetAsMapping(fileName);
-    if (mapping == nullptr) {
-        LOGE("mapping is nullptr");
-        return buffer;
-    }
-    auto moduleMap = mapping->GetAsset();
-    if (moduleMap == nullptr) {
-        LOGE("moduleMap is nullptr");
-        return buffer;
-    }
-    buffer.assign(&moduleMap[0], &moduleMap[mapping->GetSize()]);
-    return buffer;
+    return GetBundledAssetBuffer(findPath.substr(0, lastPos), findPath.substr(lastPos + 1));
 }
 
 Ace::RefPtr<AssetProvider> StageAssetProvider::CreateAndFindAssetProvider(const std::string& path)
@@ -518,6 +623,207 @@ Ace::RefPtr<AssetProvider> StageAssetProvider::CreateAndFindAssetProvider(const 
         Ace::Platform::JniEnvironment::GetInstance().GetJniEnv().get(), assetManager_.get(), path));
     assetProviders_.emplace(path, assetProvider);
     return assetProvider;
+}
+
+void StageAssetProvider::StartModuleAbcPreload(bool onlyDefaultProcess)
+{
+    std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+    if (moduleAbcPaths_.empty() || packageAssets_ == nullptr || moduleAbcPreloadStarted_ || this != instance_.get()) {
+        return;
+    }
+    // The abilities of an application normally run in the process named after the package. Another
+    // process would inflate the module abc without loading it, so it starts the preload once a
+    // stage activity is attached to it.
+    if (onlyDefaultProcess && AbilityContextAdapter::GetInstance()->GetPlatformBundleName() != ReadProcessName()) {
+        return;
+    }
+    // Once per process: a module that is loaded later is already available to the runtime.
+    moduleAbcPreloadStarted_ = true;
+    auto assetManager = Ace::Platform::JniEnvironment::MakeJavaGlobalRef(
+        Ace::Platform::JniEnvironment::GetInstance().GetJniEnv(), assetManager_.get());
+    if (assetManager == nullptr) {
+        moduleAbcPreloadStarted_ = false;
+        LOGW("Preload module abc global reference creation failed");
+        return;
+    }
+    // The context owns a global reference even if the application later replaces its asset manager.
+    auto* context = new ModuleAbcPreloadContext {
+        instance_, std::move(assetManager), packageAssets_, moduleAbcPaths_
+    };
+    pthread_t preloadThread;
+    // The thread inflates the module abc ahead of the first load and releases the results
+    // after the loads of this process start.
+    int ret = pthread_create(&preloadThread, nullptr, PreloadModuleAbcThread, context);
+    if (ret == 0) {
+        pthread_detach(preloadThread);
+    } else {
+        delete context;
+        moduleAbcPreloadStarted_ = false;
+        LOGW("Preload module abc thread creation failed, ret=%{public}d", ret);
+    }
+}
+
+void* StageAssetProvider::PreloadModuleAbcThread(void* arg)
+{
+    std::unique_ptr<ModuleAbcPreloadContext> context(static_cast<ModuleAbcPreloadContext*>(arg));
+    context->provider->PreloadModuleAbc(*context);
+    return nullptr;
+}
+
+void StageAssetProvider::PreloadModuleAbc(const ModuleAbcPreloadContext& context)
+{
+    pthread_setname_np(pthread_self(), MODULE_ABC_PRELOAD_THREAD_NAME);
+    std::vector<std::pair<uint64_t, std::string>> candidates;
+    for (auto& relativePath : context.relativePaths) {
+        // Length is metadata; do not request a whole-entry buffer just to probe it.
+        AAsset* asset = AAssetManager_open(context.packageAssets, relativePath.c_str(), AASSET_MODE_UNKNOWN);
+        if (asset == nullptr) {
+            continue;
+        }
+        int64_t length = AAsset_getLength64(asset);
+        AAsset_close(asset);
+        if (length > 0) {
+            candidates.emplace_back(static_cast<uint64_t>(length), relativePath);
+        }
+    }
+    // The largest entry takes the longest, it is inflated first.
+    std::sort(candidates.begin(), candidates.end(),
+        [](const std::pair<uint64_t, std::string>& left, const std::pair<uint64_t, std::string>& right) {
+            return left.first > right.first;
+        });
+    const uint64_t preloadLimit = ModuleAbcPreloadBudgetBytes();
+    LOGI("Module abc preload budget: %{public}.2f MB", static_cast<double>(preloadLimit) / 1024 / 1024);
+    if (preloadLimit == 0) {
+        return;
+    }
+    uint64_t totalLength = 0;
+    for (auto& candidate : candidates) {
+        if (candidate.first > preloadLimit - totalLength) {
+            LOGW("Skip module abc preload over budget: %{public}s, size: %{public}.2f MB, budget: %{public}.2f MB",
+                candidate.second.c_str(), static_cast<double>(candidate.first) / 1024 / 1024,
+                static_cast<double>(preloadLimit) / 1024 / 1024);
+            continue;
+        }
+        AAsset* asset = AAssetManager_open(context.packageAssets, candidate.second.c_str(), AASSET_MODE_STREAMING);
+        if (asset == nullptr) {
+            continue;
+        }
+        // Only publish bytes from an asset matching the size used for the budget and the copy.
+        if (AAsset_getLength64(asset) != static_cast<int64_t>(candidate.first)) {
+            AAsset_close(asset);
+            LOGW("Module abc size changed, skip preload: %{public}s", candidate.second.c_str());
+            continue;
+        }
+        auto entry = std::make_shared<ModuleAbcEntry>();
+        {
+            std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+            if (context.packageAssets != packageAssets_) {
+                AAsset_close(asset);
+                break;
+            }
+            moduleAbcEntries_[candidate.second] = entry;
+        }
+        auto buffer = ReadModuleAbc(asset, static_cast<size_t>(candidate.first));
+        AAsset_close(asset);
+        {
+            std::lock_guard<std::mutex> lock(entry->mutex);
+            entry->buffer = buffer;
+            entry->releaseTimeMs = MonotonicTimeMs() + MODULE_ABC_RELEASE_DELAY_MS;
+            entry->ready = true;
+        }
+        entry->condition.notify_all();
+        if (buffer == nullptr) {
+            LOGW("Module abc preload failed, use package reader: %{public}s", candidate.second.c_str());
+            continue;
+        }
+        totalLength += candidate.first;
+        LOGI("Preload module abc finished: %{public}s, size: %{public}.2f MB", candidate.second.c_str(),
+            static_cast<double>(candidate.first) / 1024 / 1024);
+    }
+#ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
+    // Only products opting in at build time pay the initialization and process-lifetime mapping cost.
+    if (totalLength != 0 && dlopen(ACE_NDK_LIBRARY_NAME, RTLD_LAZY | RTLD_LOCAL) != nullptr) {
+        LOGI("Preload optional Ace NDK library finished");
+    }
+#endif
+    ReleaseModuleAbc();
+}
+
+void StageAssetProvider::ReleaseModuleAbc()
+{
+    while (true) {
+        sleep(MODULE_ABC_RELEASE_CHECK_SECONDS);
+        std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+        // ready and releaseTimeMs are written by this thread only.
+        int64_t now = MonotonicTimeMs();
+        for (auto it = moduleAbcEntries_.begin(); it != moduleAbcEntries_.end();) {
+            if (it->second->ready && it->second->releaseTimeMs <= now) {
+                it = moduleAbcEntries_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (moduleAbcEntries_.empty()) {
+            return;
+        }
+    }
+}
+
+std::shared_ptr<std::vector<uint8_t>> StageAssetProvider::ReadBundledAssetBuffer(
+    const std::string& dirPath, const std::string& fileName, bool sharePreload)
+{
+    std::shared_ptr<ModuleAbcEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+        auto finder = moduleAbcEntries_.find(dirPath + SEPARATOR + fileName);
+        if (finder != moduleAbcEntries_.end()) {
+            entry = finder->second;
+        }
+    }
+    if (entry != nullptr) {
+        std::shared_ptr<std::vector<uint8_t>> preloaded;
+        {
+            std::unique_lock<std::mutex> lock(entry->mutex);
+            // The wait is bounded, a preload that takes longer is left alone and the package is read
+            // on the loading thread as before.
+            entry->condition.wait_for(
+                lock, std::chrono::milliseconds(MODULE_ABC_WAIT_LIMIT_MS), [&entry]() { return entry->ready; });
+            if (entry->ready) {
+                preloaded = entry->buffer;
+            }
+        }
+        // The reader owns the storage even after the startup cache expires.
+        if (preloaded != nullptr && !preloaded->empty()) {
+            LOGI("Read preloaded module abc: %{public}s", (dirPath + SEPARATOR + fileName).c_str());
+            // Legacy vector callers need their own copy only on a cache hit. Uncached and
+            // dynamic reads already own their bytes and can transfer them without copying.
+            return sharePreload ? preloaded : std::make_shared<std::vector<uint8_t>>(*preloaded);
+        }
+    }
+    auto buffer = std::make_shared<std::vector<uint8_t>>();
+    auto assetProvider = CreateAndFindAssetProvider(dirPath);
+    if (!assetProvider) {
+        LOGE("Failed to create module asset provider");
+        return buffer;
+    }
+    auto mapping = assetProvider->GetAsMapping(fileName);
+    if (mapping == nullptr) {
+        LOGE("mapping is nullptr");
+        return buffer;
+    }
+    auto moduleMap = mapping->GetAsset();
+    if (moduleMap == nullptr) {
+        LOGE("moduleMap is nullptr");
+        return buffer;
+    }
+    buffer->assign(&moduleMap[0], &moduleMap[mapping->GetSize()]);
+    return buffer;
+}
+
+std::vector<uint8_t> StageAssetProvider::GetBundledAssetBuffer(const std::string& dirPath, const std::string& fileName)
+{
+    auto buffer = ReadBundledAssetBuffer(dirPath, fileName, false);
+    return std::move(*buffer);
 }
 
 void StageAssetProvider::SetCacheDir(const std::string& cacheDir)

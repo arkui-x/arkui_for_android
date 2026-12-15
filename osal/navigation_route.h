@@ -28,7 +28,7 @@ class ACE_EXPORT NavigationRoute : public NG::NavigationRoute {
     DECLARE_ACE_TYPE(NavigationRoute, NG::NavigationRoute);
 
 public:
-    explicit NavigationRoute(const std::string& bundleName)
+    explicit NavigationRoute(const std::string& bundleName) : bundleName_(bundleName)
     {
         InitRouteMap();
     }
@@ -51,6 +51,7 @@ private:
     bool GetRouteItemFromBundle(const std::string& name, AppExecFwk::RouterItem& routeItem);
     int32_t LoadPageFromHapModule(const std::string& name);
     AppExecFwk::RouterItem GetRouteItem(const std::string name);
+    std::string bundleName_;
     std::unordered_map<std::string, AppExecFwk::RouterItem> routeMap_;
     std::unordered_map<std::string, AppExecFwk::HapModuleInfo> moduleMap_;
     std::vector<std::string> names_;

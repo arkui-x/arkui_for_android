@@ -14,12 +14,20 @@
 import("//build/ohos.gni")
 import("//foundation/arkui/ace_engine/ace_config.gni")
 
+declare_args() {
+  # Opt in only for SDK products that use Ace NDK during startup.
+  arkuix_enable_ace_ndk_preload = false
+}
+
 # build platform sources
 template("stage_android_jni_source_set") {
   forward_variables_from(invoker, "*")
 
   ohos_source_set(target_name) {
     defines += invoker.defines
+    if (arkuix_enable_ace_ndk_preload) {
+      defines += [ "ARKUIX_ENABLE_ACE_NDK_PRELOAD" ]
+    }
     configs = [
       "$ace_root:ace_config",
       "//foundation/appframework/ability/ability_runtime/cross_platform/interfaces/kits/native/appkit:appkit_native_config",

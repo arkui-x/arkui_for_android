@@ -17,6 +17,7 @@
 
 #include "ability_context_adapter.h"
 #include "app_main.h"
+#include "stage_asset_provider.h"
 #include "window_view_adapter.h"
 
 #include "adapter/android/entrance/java/jni/jni_environment.h"
@@ -117,6 +118,9 @@ void StageActivityDelegateJni::AttachStageActivity(JNIEnv* env, jclass myclass, 
     env->ReleaseStringUTFChars(jinstanceName, instanceName);
 
     SetStageActivityStruct(env, object);
+    // A stage activity is about to load its module; in a process that did not preload yet this is
+    // the earliest point to start.
+    StageAssetProvider::GetInstance()->StartModuleAbcPreload(false);
 }
 
 void StageActivityDelegateJni::DispatchOnCreate(JNIEnv* env, jclass myclass, jstring str, jstring params)

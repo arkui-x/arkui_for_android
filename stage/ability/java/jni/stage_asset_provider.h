@@ -16,12 +16,16 @@
 #ifndef FOUNDATION_ACE_ADAPTER_ANDROID_STAGE_ABILITY_JAVA_JNI_STAGE_ASSET_PROVIDER_H
 #define FOUNDATION_ACE_ADAPTER_ANDROID_STAGE_ABILITY_JAVA_JNI_STAGE_ASSET_PROVIDER_H
 
+#include <android/asset_manager.h>
+#include <condition_variable>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 #include "jni.h"
 #include "jni_environment.h"
 
@@ -100,6 +104,7 @@ public:
     void SetAppPath(const std::string& appPath);
     void SetAssetsFileRelativePaths(const std::string& appPath);
     void RemoveModuleFilePath(const std::string& moduleName);
+    bool CanReuseBundledModule(const std::string& bundleName, const std::string& moduleName);
     void SetAssetManager(JNIEnv* env, jobject assetManager);
     jobject GetAssetManager();
     std::vector<uint8_t> GetPkgJsonBuffer(const std::string& moduleName);
@@ -108,6 +113,14 @@ public:
     std::vector<uint8_t> GetModuleAbilityBuffer(
         const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule);
     std::vector<uint8_t> GetAbcPathBuffer(const std::string& abcPath);
+    std::shared_ptr<std::vector<uint8_t>> GetSharedModuleBuffer(
+        const std::string& moduleName, std::string& modulePath, bool esmodule);
+    std::shared_ptr<std::vector<uint8_t>> GetSharedModuleAbilityBuffer(
+        const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule);
+    // Inflates the compressed module abc of the package on a background thread, once per process.
+    // onlyDefaultProcess: start only in the process named after the package (the application init);
+    // otherwise a stage activity is about to be created in this process.
+    void StartModuleAbcPreload(bool onlyDefaultProcess);
     Ace::RefPtr<AssetProvider> CreateAndFindAssetProvider(const std::string& path);
     void SetCacheDir(const std::string& filesRootDir);
     void SetFileDir(const std::string& filesRootDir);
@@ -151,6 +164,26 @@ public:
     bool GetSourceMapBufferByModuleName(const std::string& moduleName, std::string& content);
 
 private:
+    // Only the completed vector is shared. AAsset stays on the preload thread.
+    struct ModuleAbcEntry {
+        std::mutex mutex;
+        std::condition_variable condition;
+        std::shared_ptr<std::vector<uint8_t>> buffer;
+        bool ready = false;
+        int64_t releaseTimeMs = 0;
+    };
+    struct ModuleAbcPreloadContext;
+    static void* PreloadModuleAbcThread(void* context);
+    void PreloadModuleAbc(const ModuleAbcPreloadContext& context);
+    std::shared_ptr<std::vector<uint8_t>> ReadModuleBuffer(
+        const std::string& moduleName, std::string& modulePath, bool esmodule, bool sharePreload);
+    std::shared_ptr<std::vector<uint8_t>> ReadModuleAbilityBuffer(
+        const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule,
+        bool sharePreload);
+    void ReleaseModuleAbc();
+    std::vector<uint8_t> GetBundledAssetBuffer(const std::string& dirPath, const std::string& fileName);
+    std::shared_ptr<std::vector<uint8_t>> ReadBundledAssetBuffer(
+        const std::string& dirPath, const std::string& fileName, bool sharePreload);
     std::vector<uint8_t> GetPkgJsonBufferFromAppData(const std::string& moduleName);
     std::vector<uint8_t> GetPkgJsonBufferFromAssets(const std::string& moduleName);
     bool ParseSharedModulePackageName(
@@ -187,6 +220,11 @@ private:
     std::string architecture_;
     std::string bundleName_;
     bool isDynamicLibs_ = false;
+    std::mutex moduleAbcMutex_;
+    std::vector<std::string> moduleAbcPaths_;
+    std::map<std::string, std::shared_ptr<ModuleAbcEntry>> moduleAbcEntries_;
+    bool moduleAbcPreloadStarted_ = false;
+    AAssetManager* packageAssets_ = nullptr;
     static std::shared_ptr<StageAssetProvider> instance_;
     static std::mutex mutex_;
 };
