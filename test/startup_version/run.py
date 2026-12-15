@@ -106,63 +106,78 @@ def run_device_tests(args, env, run, builds):
     results = []
     adb('shell', 'input', 'keyevent', '224')
     adb('shell', 'wm', 'dismiss-keyguard')
+    log_command = [str(args.sdk / 'platform-tools/adb'), '-s', args.serial,
+                   'logcat', '-T', '1', '-v', 'threadtime', 'AXVersionProbe:I',
+                   'StageApplicationDelegate:W', '*:S']
     for block, variant in enumerate(['baseline', 'candidate', 'candidate', 'baseline']):
         if 'Success' not in adb('install', '-r', builds[variant]['apk']):
             raise RuntimeError('Probe installation did not succeed')
         for mode, tree in [('checks', ''), ('perf', 'small'), ('perf', 'large'), ('perf', 'configured')]:
             name = f'{block}-{variant}-{mode}-{tree}'
             path = args.out / (name + '.log')
-            with path.open('w') as log:
-                logger = subprocess.Popen([str(args.sdk / 'platform-tools/adb'), '-s', args.serial,
-                                           'logcat', '-T', '1', '-v', 'threadtime', 'AXVersionProbe:I',
-                                           'StageApplicationDelegate:W', '*:S'],
-                                          stdout=log, stderr=subprocess.STDOUT, env=env)
-                try:
-                    command = ['shell', 'am', 'start', '-S', '-W', '-n', ACTIVITY, '--es', 'mode', mode]
-                    if mode == 'checks' and variant == 'candidate':
-                        command += ['--ez', 'copyChecks', 'true']
-                    if tree:
-                        command += ['--es', 'tree', tree]
-                    response = adb(*command)
-                    (args.out / (name + '-am.txt')).write_text(response)
-                    pid = adb('shell', 'pidof', PACKAGE).strip()
-                    if not pid.isdigit():
-                        raise RuntimeError('Expected a single probe process')
-                    def current_text():
-                        return '\n'.join(line for line in path.read_text().splitlines()
-                                         if len(line.split()) > 2 and line.split()[2] == pid)
-                    deadline = time.monotonic() + 30
-                    while time.monotonic() < deadline:
-                        text = current_text()
-                        if 'DONE ' + mode in text or 'FAILED' in text:
-                            break
-                        time.sleep(0.2)
-                finally:
-                    logger.terminate()
-                    logger.wait(timeout=5)
-            text = current_text()
-            if 'DONE ' + mode not in text or 'FAILED' in text:
-                raise RuntimeError('Probe failed: ' + str(path))
-            rows = [json.loads(line.split('RESULT ', 1)[1]) for line in text.splitlines() if 'RESULT ' in line]
-            expected_count = len(scenarios) if mode == 'checks' else 8
-            if len(rows) != expected_count or any(r['actual'] != r['expected'] for r in rows):
-                raise RuntimeError('Incomplete or unexpected decisions: ' + str(path))
-            if mode == 'checks':
-                if variant == 'candidate' and 'PASS startup copy guards' not in text:
-                    raise RuntimeError('Missing startup copy checks: ' + str(path))
-                fallback_rows = [r for r in rows if r['case'] == 'runtime-fallback']
-                if len(fallback_rows) != 1 or fallback_rows[0]['asset_manager_lookups'] <= 0:
-                    raise RuntimeError('Runtime fallback did not retain original lookup: ' + str(path))
-            expected_warnings = 1 if variant == 'candidate' and mode == 'checks' else 0
-            warning_count = text.count('Sandbox version probe fallback:')
-            if warning_count != expected_warnings:
-                raise RuntimeError('Unexpected runtime fallback warning count: ' + str(path))
-            if expected_warnings and 'Injected sandbox probe failure' not in text:
-                raise RuntimeError('Runtime fallback warning lacks the injected exception: ' + str(path))
+            text = run_probe(adb, log_command, env, variant, mode, tree, path)
+            rows = validate_probe(text, mode, variant, path)
             results.append({'block': block, 'variant': variant, 'mode': mode, 'tree': tree, 'rows': rows})
             (args.out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
             print(name, 'PASS', len(rows), flush=True)
+        # Replacing a foreground package may relaunch the previous activity without the new extras.
+        adb('shell', 'am', 'force-stop', PACKAGE)
     (args.out / 'uninstall.txt').write_text(adb('uninstall', PACKAGE))
+
+
+def run_probe(adb, log_command, env, variant, mode, tree, path):
+    with path.open('w') as log:
+        logger = subprocess.Popen(log_command, stdout=log, stderr=subprocess.STDOUT, env=env)
+        try:
+            command = ['shell', 'am', 'start', '-S', '-W', '-n', ACTIVITY, '--es', 'mode', mode]
+            if mode == 'checks' and variant == 'candidate':
+                command += ['--ez', 'copyChecks', 'true']
+            if tree:
+                command += ['--es', 'tree', tree]
+            response = adb(*command)
+            path.with_name(path.stem + '-am.txt').write_text(response)
+            if 'Activity not started' in response or 'Status: ok' not in response:
+                raise RuntimeError('Probe did not start a fresh activity: ' + str(path))
+            pid = adb('shell', 'pidof', PACKAGE).strip()
+            if not pid.isdigit():
+                raise RuntimeError('Expected a single probe process')
+
+            def current_text():
+                return '\n'.join(line for line in path.read_text().splitlines()
+                                 if len(line.split()) > 2 and line.split()[2] == pid)
+
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                text = current_text()
+                if 'DONE ' + mode in text or 'FAILED' in text:
+                    break
+                time.sleep(0.2)
+        finally:
+            logger.terminate()
+            logger.wait(timeout=5)
+    return current_text()
+
+
+def validate_probe(text, mode, variant, path):
+    if 'DONE ' + mode not in text or 'FAILED' in text:
+        raise RuntimeError('Probe failed: ' + str(path))
+    rows = [json.loads(line.split('RESULT ', 1)[1]) for line in text.splitlines() if 'RESULT ' in line]
+    expected_count = len(scenarios) if mode == 'checks' else 8
+    if len(rows) != expected_count or any(r['actual'] != r['expected'] for r in rows):
+        raise RuntimeError('Incomplete or unexpected decisions: ' + str(path))
+    if mode == 'checks':
+        if variant == 'candidate' and 'PASS startup copy guards' not in text:
+            raise RuntimeError('Missing startup copy checks: ' + str(path))
+        fallback_rows = [r for r in rows if r['case'] == 'runtime-fallback']
+        if len(fallback_rows) != 1 or fallback_rows[0]['asset_manager_lookups'] <= 0:
+            raise RuntimeError('Runtime fallback did not retain original lookup: ' + str(path))
+    expected_warnings = 1 if variant == 'candidate' and mode == 'checks' else 0
+    warning_count = text.count('Sandbox version probe fallback:')
+    if warning_count != expected_warnings:
+        raise RuntimeError('Unexpected runtime fallback warning count: ' + str(path))
+    if expected_warnings and 'Injected sandbox probe failure' not in text:
+        raise RuntimeError('Runtime fallback warning lacks the injected exception: ' + str(path))
+    return rows
 
 
 if __name__ == '__main__':

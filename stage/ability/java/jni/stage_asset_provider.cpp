@@ -20,6 +20,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <dirent.h>
 #ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
 #include <dlfcn.h>
@@ -31,7 +32,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <time.h>
 #include <unistd.h>
 #include <unordered_set>
 
@@ -86,7 +86,10 @@ const size_t TEMP_FILE_NAME_MAX_LEN = 200;
 // Module abc is compressed in the package by default and every load inflates the whole entry on
 // the calling thread. The compressed module abc is inflated ahead on a background thread instead
 // and the result is shared by the loads of one process start.
-constexpr uint64_t MODULE_ABC_PRELOAD_LIMIT_BYTES = 128 * 1024 * 1024;
+constexpr uint64_t BYTES_PER_MIB = 1024 * 1024;
+constexpr int64_t MILLIS_PER_SECOND = 1000;
+constexpr int64_t NANOS_PER_MILLISECOND = 1000000;
+constexpr uint64_t MODULE_ABC_PRELOAD_LIMIT_BYTES = 128 * BYTES_PER_MIB;
 constexpr uint64_t MODULE_ABC_PHYSICAL_MEMORY_DIVISOR = 64;
 constexpr int64_t MODULE_ABC_RELEASE_DELAY_MS = 5000;
 constexpr int64_t MODULE_ABC_WAIT_LIMIT_MS = 1000;
@@ -130,7 +133,7 @@ int64_t MonotonicTimeMs()
 {
     struct timespec now {};
     clock_gettime(CLOCK_MONOTONIC, &now);
-    return static_cast<int64_t>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+    return static_cast<int64_t>(now.tv_sec) * MILLIS_PER_SECOND + now.tv_nsec / NANOS_PER_MILLISECOND;
 }
 
 uint64_t ModuleAbcPreloadBudgetBytes()
@@ -704,7 +707,7 @@ void StageAssetProvider::PreloadModuleAbc(const ModuleAbcPreloadContext& context
             return left.first > right.first;
         });
     const uint64_t preloadLimit = ModuleAbcPreloadBudgetBytes();
-    LOGI("Module abc preload budget: %{public}.2f MB", static_cast<double>(preloadLimit) / 1024 / 1024);
+    LOGI("Module abc preload budget: %{public}.2f MB", static_cast<double>(preloadLimit) / BYTES_PER_MIB);
     if (preloadLimit == 0) {
         return;
     }
@@ -712,8 +715,8 @@ void StageAssetProvider::PreloadModuleAbc(const ModuleAbcPreloadContext& context
     for (auto& candidate : candidates) {
         if (candidate.first > preloadLimit - totalLength) {
             LOGW("Skip module abc preload over budget: %{public}s, size: %{public}.2f MB, budget: %{public}.2f MB",
-                candidate.second.c_str(), static_cast<double>(candidate.first) / 1024 / 1024,
-                static_cast<double>(preloadLimit) / 1024 / 1024);
+                candidate.second.c_str(), static_cast<double>(candidate.first) / BYTES_PER_MIB,
+                static_cast<double>(preloadLimit) / BYTES_PER_MIB);
             continue;
         }
         AAsset* asset = AAssetManager_open(context.packageAssets, candidate.second.c_str(), AASSET_MODE_STREAMING);
@@ -750,7 +753,7 @@ void StageAssetProvider::PreloadModuleAbc(const ModuleAbcPreloadContext& context
         }
         totalLength += candidate.first;
         LOGI("Preload module abc finished: %{public}s, size: %{public}.2f MB", candidate.second.c_str(),
-            static_cast<double>(candidate.first) / 1024 / 1024);
+            static_cast<double>(candidate.first) / BYTES_PER_MIB);
     }
 #ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
     // Only products opting in at build time pay the initialization and process-lifetime mapping cost.
