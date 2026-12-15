@@ -134,6 +134,17 @@ void PassLogMessage(LogDomain domain, LogLevel level, const char* fmt)
     lock.unlock();
 }
 
+bool ShouldUseLogInterface(LogLevel level)
+{
+    if (!OHOS::Ace::Platform::LogInterfaceJni::logInterface_.logger) {
+        return false;
+    }
+    if (!OHOS::Ace::Platform::LogInterfaceJni::currentLogLevel.has_value()) {
+        return level >= OHOS::Ace::LogLevel::ERROR;
+    }
+    return true;
+}
+
 void LogWrapper::PrintLog(LogDomain domain, LogLevel level, AceLogTag tag, const char* fmt, va_list args)
 {
     if (!OHOS::Ace::LogWrapper::JudgeLevel(level)) {
@@ -153,8 +164,11 @@ void LogWrapper::PrintLog(LogDomain domain, LogLevel level, AceLogTag tag, const
     bool uselogInterface_ = false;
     {
         std::shared_lock<std::shared_mutex> lock(OHOS::Ace::Platform::g_logInterfaceJniLock);
-        uselogInterface_ = OHOS::Ace::Platform::LogInterfaceJni::logInterface_.logger &&
-                           level >= OHOS::Ace::Platform::LogInterfaceJni::currentLogLevel;
+        if (OHOS::Ace::Platform::LogInterfaceJni::currentLogLevel.has_value() &&
+            level < OHOS::Ace::Platform::LogInterfaceJni::currentLogLevel.value()) {
+            return;
+        }
+        uselogInterface_ = ShouldUseLogInterface(level);
     }
     
     if (uselogInterface_) {
