@@ -180,6 +180,12 @@ private:
     std::shared_ptr<std::vector<uint8_t>> ReadModuleAbilityBuffer(
         const std::string& moduleName, const std::string& abilityName, std::string& modulePath, bool esmodule,
         bool sharePreload);
+    bool FindBundledModulePaths(
+        const std::string& moduleMark, const std::string& fileName, std::vector<std::string>& candidates);
+    std::shared_ptr<std::vector<uint8_t>> ReadBundledModule(
+        const std::vector<std::string>& candidates, std::string& modulePath, bool sharePreload);
+    std::shared_ptr<std::vector<uint8_t>> ReadDynamicModule(const std::string& directory,
+        const std::string& moduleMark, const std::string& fileName, std::string& modulePath);
     void ReleaseModuleAbc();
     std::vector<uint8_t> GetBundledAssetBuffer(const std::string& dirPath, const std::string& fileName);
     std::shared_ptr<std::vector<uint8_t>> ReadBundledAssetBuffer(
