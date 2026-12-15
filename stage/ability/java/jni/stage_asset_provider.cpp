@@ -33,6 +33,7 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include <unordered_set>
 
 #include "ability_context_adapter.h"
 #include "base/log/log.h"
@@ -86,7 +87,7 @@ const size_t TEMP_FILE_NAME_MAX_LEN = 200;
 // the calling thread. The compressed module abc is inflated ahead on a background thread instead
 // and the result is shared by the loads of one process start.
 constexpr uint64_t MODULE_ABC_PRELOAD_LIMIT_BYTES = 128 * 1024 * 1024;
-constexpr uint64_t MODULE_ABC_PHYSICAL_MEMORY_DIVISOR = 32;
+constexpr uint64_t MODULE_ABC_PHYSICAL_MEMORY_DIVISOR = 64;
 constexpr int64_t MODULE_ABC_RELEASE_DELAY_MS = 5000;
 constexpr int64_t MODULE_ABC_WAIT_LIMIT_MS = 1000;
 constexpr unsigned int MODULE_ABC_RELEASE_CHECK_SECONDS = 1;
@@ -139,7 +140,7 @@ uint64_t ModuleAbcPreloadBudgetBytes()
     if (physicalPages <= 0 || pageSize <= 0) {
         return 0;
     }
-    // These are native buffers, not Java heap objects. Retain at most 1/32 of physical memory and
+    // These are native buffers, not Java heap objects. Retain at most 1/64 of physical memory and
     // never more than the absolute limit. A failed query disables preload and retains the old path.
     uint64_t budgetPages = static_cast<uint64_t>(physicalPages) / MODULE_ABC_PHYSICAL_MEMORY_DIVISOR;
     return std::min(MODULE_ABC_PRELOAD_LIMIT_BYTES, budgetPages * static_cast<uint64_t>(pageSize));
@@ -206,9 +207,17 @@ void StageAssetProvider::SetAssetsFileRelativePaths(const std::string& path)
     {
         std::lock_guard<std::mutex> lock(allFilePathMutex_);
         Ace::StringUtils::StringSplitter(path, ';', allFilePath_);
-        for (auto str : allFilePath_) {
+        // Preserve the full lookup list. Only declared modules should consume startup memory.
+        std::unordered_set<std::string> moduleRoots;
+        const std::string suffix = SEPARATOR + MODULE_JSON_NAME;
+        for (const auto& str : allFilePath_) {
             LOGI("SetAssetsFileRelativePaths::str : %{public}s", str.c_str());
-            if (IsModuleAbcPath(str)) {
+            if (str.size() > suffix.size() && str.compare(str.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                moduleRoots.emplace(str.substr(0, str.size() - suffix.size()));
+            }
+        }
+        for (const auto& str : allFilePath_) {
+            if (IsModuleAbcPath(str) && moduleRoots.count(str.substr(0, str.find(ETS_DIR_NAME))) != 0) {
                 moduleAbcPaths.emplace_back(str);
             }
         }
@@ -251,10 +260,12 @@ void StageAssetProvider::SetAssetManager(JNIEnv* env, jobject assetManager)
     auto newAssetManager = Ace::Platform::JniEnvironment::MakeJavaGlobalRef(
         Ace::Platform::JniEnvironment::GetInstance().GetJniEnv(), assetManager);
     AAssetManager* newPackageAssets = assetManager == nullptr ? nullptr : AAssetManager_fromJava(env, assetManager);
-    // The preload start reads both under the same mutex; its context keeps its own global reference.
-    std::lock_guard<std::mutex> lock(moduleAbcMutex_);
+    // Publish both sources together. Directory providers retain their own Java manager,
+    // so a cache miss after a switch must not reuse a provider for the previous package.
+    std::scoped_lock lock(moduleAbcMutex_, assetProvidersMutex_);
     if (packageAssets_ != newPackageAssets) {
         moduleAbcEntries_.clear();
+        assetProviders_.clear();
     }
     assetManager_ = std::move(newAssetManager);
     packageAssets_ = newPackageAssets;
@@ -262,6 +273,7 @@ void StageAssetProvider::SetAssetManager(JNIEnv* env, jobject assetManager)
 
 jobject StageAssetProvider::GetAssetManager()
 {
+    std::lock_guard<std::mutex> lock(assetProvidersMutex_);
     return assetManager_.get();
 }
 
