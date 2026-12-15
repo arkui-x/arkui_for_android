@@ -15,6 +15,7 @@
 #include "adapter/android/osal/navigation_route.h"
 
 #include "application_context.h"
+#include "stage_asset_provider.h"
 
 #include "base/error/error_code.h"
 #include "base/log/log.h"
@@ -92,7 +93,11 @@ int32_t NavigationRoute::LoadPage(const std::string& name)
     }
     TAG_LOGI(AceLogTag::ACE_NAVIGATION, "load navdestination %{public}s, ohmurl: %{public}s",
         item.bundleName.c_str(), item.moduleName.c_str());
-    int32_t res = callback_(item.bundleName, item.moduleName, item.ohmurl, false);
+    const bool reuseModule = item.bundleName == bundleName_ &&
+        AbilityRuntime::Platform::StageAssetProvider::GetInstance()->CanReuseBundledModule(
+            item.bundleName, item.moduleName);
+    const std::string routeBundleName = reuseModule ? "" : item.bundleName;
+    int32_t res = callback_(routeBundleName, item.moduleName, item.ohmurl, false);
     if (res == 0) {
         names_.emplace_back(name);
     }

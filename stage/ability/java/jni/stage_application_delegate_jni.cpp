@@ -237,6 +237,8 @@ void StageApplicationDelegateJni::SetPackageName(JNIEnv* env, jclass myclass, js
     if (platformBundleName != nullptr) {
         AbilityContextAdapter::GetInstance()->SetPlatformBundleName(platformBundleName);
         env->ReleaseStringUTFChars(packageName, platformBundleName);
+        // The package name is the last input of the preload, the asset list was set before it.
+        StageAssetProvider::GetInstance()->StartModuleAbcPreload(true);
     }
 }
 

@@ -55,6 +55,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
 import java.util.Locale;
@@ -114,6 +121,8 @@ public class StageApplicationDelegate {
 
     private static final String ARKUIX_JSON = "arkui-x.json";
 
+    private static final int MAX_SANDBOX_SEARCH_DIRECTORIES = 32;
+
     private static final String LANGUAGE_SHARE_PREFERENCE = "language_prefs";
 
     private static final String KEY_LANGUAGE = "app_language";
@@ -138,6 +147,10 @@ public class StageApplicationDelegate {
 
     private static final int ASSET_COPY_BUFFER_SIZE = 64 * 1024;
 
+    private static final int STARTUP_COPY_WORKERS = 2;
+
+    private static final long STARTUP_COPY_IDLE_SECONDS = 1L;
+
     private static final String TEMP_FILE_PREFIX = "arkuix_";
 
     private static final String TEMP_FILE_SUFFIX = ".tmp";
@@ -148,7 +161,9 @@ public class StageApplicationDelegate {
 
     private static boolean isCopyNativeLibs = false;
 
-    private static boolean isCopyResources = false;
+    private static volatile boolean isCopyResources = false;
+
+    private static ThreadPoolExecutor startupCopyExecutor;
 
     private Application stageApplication = null;
 
@@ -248,6 +263,7 @@ public class StageApplicationDelegate {
         }
         isInitialized = true;
         stageApplication = application;
+        // Resolve the engine before accessing AceEnv. Its constructor loads the packaged library.
         boolean isDynamic = isDynamicUpdateLibs();
         if (isDynamic) {
             if (!loadLibraryFromAppData()) {
@@ -279,22 +295,22 @@ public class StageApplicationDelegate {
 
         nativeSetAppLibDir(context.getApplicationInfo().nativeLibraryDir);
 
-        // Extract stub.an and set its file path for ArkVM runtime loading.
-        String stubFilePath = extractStubAnFromApk(context);
-        if (stubFilePath != null) {
-            nativeSetStubFilePath(stubFilePath);
-        }
+        // Join and publish the stub on this thread before launchApplication creates the runtime.
+        try (StartupCopy stub = startStubAnExtraction(context)) {
+            createStagePath();
 
-        createStagePath();
-
-        try {
-            if (stageApplication.getAssets().list(ASSETS_SUB_PATH).length != 0) {
-                copyAllModuleResources();
-                setAssetsFileRelativePath(assetsModulePath);
+            try {
+                if (stageApplication.getAssets().list(ASSETS_SUB_PATH).length != 0) {
+                    copyAllModuleResources();
+                    setAssetsFileRelativePath(assetsModulePath);
+                }
+            } catch (Exception e) {
+                ALog.e(LOG_TAG, "get Assets path failed, error: " + e.getMessage());
             }
-        } catch (Exception e) {
-            ALog.e(LOG_TAG, "get Assets path failed, error: " + e.getMessage());
         }
+        // The asset manager and module paths are ready. Start the default process preload
+        // before launchApplication without changing dynamic library selection.
+        setPackageName();
         setResourcesFilePrefixPath(stageApplication.getApplicationContext().getFilesDir().getPath() +
                                     "/" + ASSETS_SUB_PATH);
         setLocaleInfo();
@@ -302,7 +318,6 @@ public class StageApplicationDelegate {
 
         launchApplication();
         initConfiguration();
-        setPackageName();
         File file = stageApplication.getExternalFilesDir((String) null);
         if (file != null) {
             createCacertFile(file.getAbsolutePath());
@@ -583,8 +598,8 @@ public class StageApplicationDelegate {
                 if ("systemres".equals(name)) {
                     moduleResources.add(name);
                 } else if ("stub".equals(name)) {
-                    // stub.an is packaged for ArkVM and extracted by extractStubAnFromApk
-                    // separately; it is not a module resource directory.
+                    // The startup stub is extracted separately for ArkVM.
+                    // Module resource copying must skip that directory.
                     continue;
                 } else {
                     moduleResources.add(name + "/resources");
@@ -652,54 +667,148 @@ public class StageApplicationDelegate {
      * @param buffer     the buffer shared by this resource copy pass
      */
     private void copyFilesFromAssets(String assetsPath, String savePath, byte[] buffer) {
-        InputStream is = null;
-        FileOutputStream fos = null;
+        copyFilesFromAssets(null, assetsPath, savePath, buffer);
+    }
+
+    private void copyFilesFromAssets(AssetManager assets, String assetsPath, String savePath, byte[] buffer) {
+        String[] fileNames;
+        try {
+            AssetManager source = assets == null ? stageApplication.getAssets() : assets;
+            fileNames = source.list(assetsPath);
+        } catch (FileNotFoundException e) {
+            // An absent source does not block recording the version code.
+            ALog.w(LOG_TAG, "asset path not found, skip: " + e.getMessage());
+            return;
+        } catch (IOException e) {
+            logAssetCopyFailure(e);
+            return;
+        }
+        File file = new File(savePath);
+        if (fileNames.length == 0) {
+            copyAssetFile(assets, assetsPath, file, buffer);
+            return;
+        }
+        boolean created = !file.exists() && file.mkdirs();
+        if (created && (ASSETS_SUB_PATH + "/" + SYSTEMRES_DIR).equals(assetsPath)
+                && copyFreshSystemResources(assetsPath, file, fileNames, buffer)) {
+            return;
+        }
+        copyAssetChildren(assets, assetsPath, file, fileNames, buffer);
+    }
+
+    private void copyAssetFile(AssetManager assets, String assetsPath, File file, byte[] buffer) {
+        InputStream input;
+        try {
+            AssetManager source = assets == null ? stageApplication.getAssets() : assets;
+            input = source.open(assetsPath);
+        } catch (FileNotFoundException e) {
+            ALog.w(LOG_TAG, "asset file not found, skip: " + e.getMessage());
+            return;
+        } catch (IOException e) {
+            logAssetCopyFailure(e);
+            return;
+        }
+        FileOutputStream output = null;
         File tempFile = null;
         try {
-            String[] fileNames;
-            try {
-                fileNames = stageApplication.getAssets().list(assetsPath);
-            } catch (FileNotFoundException e) {
-                // A missing source path is skipped instead of being treated as a copy
-                // failure, so one absent path cannot block the version code recording.
-                ALog.w(LOG_TAG, "asset path not found, skip: " + e.getMessage());
-                return;
+            tempFile = createTempFile(file);
+            output = new FileOutputStream(tempFile);
+            int byteCount;
+            while ((byteCount = input.read(buffer)) != -1) {
+                output.write(buffer, 0, byteCount);
             }
-            File file = new File(savePath);
-            if (fileNames.length > 0) {
-                if (!file.exists()) {
-                    file.mkdirs();
-                }
-                for (String fileName : fileNames) {
-                    copyFilesFromAssets(assetsPath + "/" + fileName, savePath + "/" + fileName, buffer);
-                }
-            } else {
-                try {
-                    is = stageApplication.getAssets().open(assetsPath);
-                } catch (FileNotFoundException e) {
-                    ALog.w(LOG_TAG, "asset file not found, skip: " + e.getMessage());
-                    return;
-                }
-                tempFile = createTempFile(file);
-                fos = new FileOutputStream(tempFile);
-                int byteCount = 0;
-                while ((byteCount = is.read(buffer)) != -1) {
-                    fos.write(buffer, 0, byteCount);
-                }
-                fos.flush();
-                fos.close();
-                fos = null;
-                replaceFile(tempFile, file);
-                tempFile = null;
-            }
+            output.flush();
+            output.close();
+            output = null;
+            replaceFile(tempFile, file);
+            tempFile = null;
         } catch (IOException e) {
-            ALog.e(LOG_TAG, "read or write data err: " + e.getMessage());
-            isCopyResources = false;
+            logAssetCopyFailure(e);
         } finally {
-            closeStreamQuietly(is, "InputStream");
-            closeStreamQuietly(fos, "FileOutputStream");
+            closeStreamQuietly(input, "InputStream");
+            closeStreamQuietly(output, "FileOutputStream");
             deleteFileQuietly(tempFile);
         }
+    }
+
+    private static void logAssetCopyFailure(IOException error) {
+        ALog.e(LOG_TAG, "read or write data err: " + error.getMessage());
+        isCopyResources = false;
+    }
+
+    private void copyAssetChildren(AssetManager assets, String path, File dest, String[] children, byte[] buffer) {
+        for (String name : children) {
+            copyFilesFromAssets(assets, path + "/" + name, new File(dest, name).getPath(), buffer);
+        }
+    }
+
+    private static synchronized ThreadPoolExecutor getStartupCopyExecutor() {
+        if (startupCopyExecutor == null) {
+            // Only stub.an and system resources can overlap. Do not queue work that startup must join.
+            startupCopyExecutor = new ThreadPoolExecutor(0, STARTUP_COPY_WORKERS, STARTUP_COPY_IDLE_SECONDS,
+                    TimeUnit.SECONDS, new SynchronousQueue<>(), new ThreadPoolExecutor.AbortPolicy());
+        }
+        return startupCopyExecutor;
+    }
+
+    private static void executeStartupCopy(Runnable task) {
+        try {
+            getStartupCopyExecutor().execute(task);
+        } catch (RejectedExecutionException | SecurityException | OutOfMemoryError e) {
+            // No worker accepted the copy. Complete it on the caller before publishing its result.
+            task.run();
+        }
+    }
+
+    // On first install, the resource tree and the ICU/font files have independent destinations.
+    // Only parallelize newly created directories, so upgrades and existing filesystem aliases
+    // retain their original traversal order.
+    private boolean copyFreshSystemResources(String path, File dest, String[] children, byte[] buffer) {
+        // A custom logger can call back into the host on file errors. Keep it on the caller.
+        if (ALog.getLogger() != null || !Arrays.asList(children).contains(RESOURCES_DIR)) {
+            return false;
+        }
+        String resPath = path + "/" + RESOURCES_DIR;
+        // A host may synchronize getAssets() while initializing its Application.
+        // Obtain the manager on the caller to avoid calling back into that host on the worker.
+        AssetManager assets = stageApplication.getAssets();
+        if (Thread.holdsLock(assets)) {
+            return false;
+        }
+        String[] entries;
+        try {
+            entries = assets.list(resPath);
+        } catch (IOException e) {
+            return false;
+        }
+        File resDir = new File(dest, RESOURCES_DIR);
+        if (entries == null || entries.length == 0 || !resDir.mkdir()) {
+            return false;
+        }
+        Runnable copyResources;
+        StartupCopy completion;
+        try {
+            byte[] resourceBuffer = new byte[ASSET_COPY_BUFFER_SIZE];
+            ForkJoinTask<?> resources = ForkJoinTask.adapt(
+                    () -> copyAssetChildren(assets, resPath, resDir, entries, resourceBuffer));
+            completion = resources::join;
+            copyResources = resources::quietlyInvoke;
+        } catch (OutOfMemoryError e) {
+            return false;
+        }
+        executeStartupCopy(copyResources);
+        // Close joins the worker even if the caller fails. A second exception is suppressed on the first.
+        try (StartupCopy pending = completion) {
+            for (String name : children) {
+                if (!RESOURCES_DIR.equals(name)) {
+                    copyFilesFromAssets(path + "/" + name, new File(dest, name).getPath(), buffer);
+                }
+            }
+        } catch (RuntimeException | Error e) {
+            isCopyResources = false;
+            throw e;
+        }
+        return true;
     }
 
     private static File createTempFile(File file) {
@@ -990,17 +1099,21 @@ public class StageApplicationDelegate {
         }
     }
 
+    private interface StartupCopy extends AutoCloseable {
+        @Override
+        void close();
+    }
+
     /**
      * Extract stub.an from assets to app's filesDir.
      * stub.an is packaged per-architecture under assets/arkui-x/stub/<arch>/stub.an.
      * The file is copied to filesDir so that C++ MmapLoad can load it via a real path.
      *
      * @param context application context
-     * @return absolute path to the extracted stub.an, or null on failure
+     * @return completion to run on the startup thread before launching the runtime, or null
      */
-    private String extractStubAnFromApk(Context context) {
+    private StartupCopy startStubAnExtraction(Context context) {
         String filesDir = context.getFilesDir().getPath();
-
         String archDir = getStubArchDir(context);
         if (archDir.isEmpty()) {
             return null;
@@ -1015,41 +1128,99 @@ public class StageApplicationDelegate {
         String destPath = filesDir + "/stub/" + archDir + "/stub.an";
         File destFile = new File(destPath);
 
-        // stub.an is immutable within one app version; skip the re-extraction
-        // (about 15.7 MB of file I/O) when the current version is already extracted.
-        // Debuggable builds keep re-extracting, mirroring the debug exemption of
-        // shouldSkipResourceCopy, so an updated stub.an is picked up even when the
-        // version code is unchanged.
+        // Debuggable builds can update stub.an without changing the version code.
         int versionCode = getAppVersionCode();
         SharedPreferences sharedPreferences = getSharedPreferences();
         if (!isApkInDebug(context) && destFile.exists() && destFile.length() > 0
                 && sharedPreferences != null
                 && versionCode != DEFAULT_VERSION_CODE
                 && sharedPreferences.getInt(STUB_VERSION_CODE, DEFAULT_VERSION_CODE) == versionCode) {
-            return destPath;
+            return () -> nativeSetStubFilePath(destPath);
         }
 
         File tempFile = new File(destDir, TEMP_FILE_PREFIX + Process.myPid() + TEMP_FILE_SUFFIX);
         String assetPath = ASSETS_SUB_PATH + "/stub/" + archDir + "/stub.an";
-        try (InputStream is = context.getAssets().open(assetPath);
-            FileOutputStream fos = new FileOutputStream(tempFile)) {
-            byte[] buffer = new byte[ASSET_COPY_BUFFER_SIZE];
-            int len;
-            while ((len = is.read(buffer)) != -1) {
-                fos.write(buffer, 0, len);
+        CompletableFuture<Void> copy = new CompletableFuture<>();
+        AssetManager assets = context.getAssets();
+        InputStream stream;
+        try {
+            stream = assets.open(assetPath);
+        } catch (IOException e) {
+            logStubExtractionFailure(tempFile, assetPath, e);
+            return null;
+        }
+        StartupCopy finish = () -> {
+            if (!awaitStubCopy(copy, tempFile, assetPath)) {
+                return;
             }
-            fos.flush();
-            fos.close();
-            replaceFile(tempFile, destFile);
             if (sharedPreferences != null && versionCode != DEFAULT_VERSION_CODE) {
                 sharedPreferences.edit().putInt(STUB_VERSION_CODE, versionCode).commit();
             }
-            return destPath;
-        } catch (IOException e) {
-            ALog.e(LOG_TAG, "extractStubAnFromApk failed, assetPath=" + assetPath + ", error: " + e.getMessage());
-            deleteFileQuietly(tempFile);
-            return null;
+            nativeSetStubFilePath(destPath);
+        };
+        startStubCopy(assets, () -> writeStubFile(stream, tempFile, destFile, copy));
+        return finish;
+    }
+
+    private static void startStubCopy(AssetManager assets, Runnable writeStub) {
+        // AssetInputStream.close() can take the AssetManager monitor. Do not join a worker
+        // that needs a monitor held by the host throughout initialization.
+        if (Thread.holdsLock(assets)) {
+            writeStub.run();
+            return;
         }
+        // The worker performs only file I/O. Preferences and native state are published on the startup thread.
+        executeStartupCopy(writeStub);
+    }
+
+    private static void writeStubFile(InputStream stream, File tempFile, File destFile, CompletableFuture<Void> copy) {
+        try {
+            try (InputStream source = stream) {
+                Trace.beginSection("copyArkStubFile");
+                try {
+                    copyStubAn(source, tempFile);
+                } finally {
+                    Trace.endSection();
+                }
+            }
+            replaceFile(tempFile, destFile);
+            copy.complete(null);
+        } catch (IOException | RuntimeException | Error e) {
+            copy.completeExceptionally(e);
+        }
+    }
+
+    private boolean awaitStubCopy(CompletableFuture<Void> copy, File tempFile, String assetPath) {
+        try {
+            copy.join();
+            return true;
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause();
+            logStubExtractionFailure(tempFile, assetPath, cause);
+            if (cause instanceof Error) {
+                throw (Error) cause;
+            }
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            return false;
+        }
+    }
+
+    private static void copyStubAn(InputStream input, File tempFile) throws IOException {
+        try (FileOutputStream output = new FileOutputStream(tempFile)) {
+            byte[] buffer = new byte[ASSET_COPY_BUFFER_SIZE];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            output.flush();
+        }
+    }
+
+    private void logStubExtractionFailure(File tempFile, String assetPath, Throwable failure) {
+        ALog.e(LOG_TAG, "extractStubAnFromApk failed, assetPath=" + assetPath + ", error: " + failure.getMessage());
+        deleteFileQuietly(tempFile);
     }
 
     /**
@@ -1318,6 +1489,9 @@ public class StageApplicationDelegate {
     private boolean isDynamicUpdateLibs() {
         Trace.beginSection("isDynamicUpdateLibs");
         try {
+            if (!hasSandboxVersionFile()) {
+                return false;
+            }
             String jsonPath = extractJsonPathsFromAssets();
             if (!jsonPath.isEmpty()) {
                 String assetsJsonContent = readAssetsFile(jsonPath);
@@ -1337,6 +1511,55 @@ public class StageApplicationDelegate {
         } finally {
             Trace.endSection();
         }
+    }
+
+    private boolean hasSandboxVersionFile() {
+        File filesDir;
+        try {
+            Context context = stageApplication.getApplicationContext();
+            filesDir = context == null ? null : context.getFilesDir();
+        } catch (RuntimeException e) {
+            // Host overrides can fail before initialization. Preserve the original asset lookup in that case.
+            ALog.w(LOG_TAG, "Sandbox version probe fallback: " + android.util.Log.getStackTraceString(e));
+            return true;
+        }
+        if (filesDir == null) {
+            return true;
+        }
+        try {
+            File root = new File(filesDir, ASSETS_SUB_PATH);
+            return mayContainVersionFile(root, new int[] {MAX_SANDBOX_SEARCH_DIRECTORIES});
+        } catch (SecurityException e) {
+            ALog.w(LOG_TAG, "Sandbox version probe denied: " + e.getMessage());
+            return true;
+        }
+    }
+
+    private boolean mayContainVersionFile(File directory, int[] remainingDirectories) {
+        if (remainingDirectories[0]-- <= 0) {
+            // Bound both large sandbox trees and symlink cycles; retain the asset lookup on uncertainty.
+            return true;
+        }
+        String[] entries = directory.list();
+        if (entries == null) {
+            return directory.exists();
+        }
+        for (String entry : entries) {
+            if (entry.contains(".")) {
+                if (entry.contains(ARKUIX_JSON)) {
+                    return true;
+                }
+                continue;
+            }
+            if (RESOURCES_DIR.equals(entry) || SYSTEMRES_DIR.equals(entry)) {
+                continue;
+            }
+            File child = new File(directory, entry);
+            if (child.isDirectory() && mayContainVersionFile(child, remainingDirectories)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean compareVersion(String assetsVersion, String sandBoxVersion) {
