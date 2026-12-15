@@ -22,9 +22,6 @@
 #include <cstdio>
 #include <ctime>
 #include <dirent.h>
-#ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
-#include <dlfcn.h>
-#endif
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -95,9 +92,6 @@ constexpr int64_t MODULE_ABC_RELEASE_DELAY_MS = 5000;
 constexpr int64_t MODULE_ABC_WAIT_LIMIT_MS = 1000;
 constexpr unsigned int MODULE_ABC_RELEASE_CHECK_SECONDS = 1;
 const char MODULE_ABC_PRELOAD_THREAD_NAME[] = "ArkUIXAbcPreld";
-#ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
-const char ACE_NDK_LIBRARY_NAME[] = "libace_ndk.so";
-#endif
 
 std::string MakeTempFilePath(const std::string& filePath)
 {
@@ -707,7 +701,6 @@ void StageAssetProvider::PreloadModuleAbc(const ModuleAbcPreloadContext& context
             return left.first > right.first;
         });
     const uint64_t preloadLimit = ModuleAbcPreloadBudgetBytes();
-    LOGI("Module abc preload budget: %{public}.2f MB", static_cast<double>(preloadLimit) / BYTES_PER_MIB);
     if (preloadLimit == 0) {
         return;
     }
@@ -752,15 +745,7 @@ void StageAssetProvider::PreloadModuleAbc(const ModuleAbcPreloadContext& context
             continue;
         }
         totalLength += candidate.first;
-        LOGI("Preload module abc finished: %{public}s, size: %{public}.2f MB", candidate.second.c_str(),
-            static_cast<double>(candidate.first) / BYTES_PER_MIB);
     }
-#ifdef ARKUIX_ENABLE_ACE_NDK_PRELOAD
-    // Only products opting in at build time pay the initialization and process-lifetime mapping cost.
-    if (totalLength != 0 && dlopen(ACE_NDK_LIBRARY_NAME, RTLD_LAZY | RTLD_LOCAL) != nullptr) {
-        LOGI("Preload optional Ace NDK library finished");
-    }
-#endif
     ReleaseModuleAbc();
 }
 
@@ -809,7 +794,6 @@ std::shared_ptr<std::vector<uint8_t>> StageAssetProvider::ReadBundledAssetBuffer
         }
         // The reader owns the storage even after the startup cache expires.
         if (preloaded != nullptr && !preloaded->empty()) {
-            LOGI("Read preloaded module abc: %{public}s", (dirPath + SEPARATOR + fileName).c_str());
             // Legacy vector callers need their own copy only on a cache hit. Uncached and
             // dynamic reads already own their bytes and can transfer them without copying.
             return sharePreload ? preloaded : std::make_shared<std::vector<uint8_t>>(*preloaded);
