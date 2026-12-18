@@ -309,7 +309,7 @@
       "OHOS::Ace::NG::GestureEventHub::AddClickEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::ClickEvent> const&)";
       "OHOS::Ace::NG::GestureEventHub::AddPanEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::PanEvent> const&, OHOS::Ace::PanDirection, int, std::__ndk1::unordered_map<OHOS::Ace::SourceTool, OHOS::Ace::Dimension, std::__ndk1::hash<OHOS::Ace::SourceTool>, std::__ndk1::equal_to<OHOS::Ace::SourceTool>, std::__ndk1::allocator<std::__ndk1::pair<OHOS::Ace::SourceTool const, OHOS::Ace::Dimension> > > const&, double)";
       "OHOS::Ace::NG::GestureEventHub::AddTouchEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::TouchEventImpl> const&)";
-      "OHOS::Ace::NG::GestureEventHub::ActClick(std::__ndk1::shared_ptr<OHOS::Ace::JsonValue>)";
+      "OHOS::Ace::NG::GestureEventHub::ActClick(std::__ndk1::shared_ptr<OHOS::Ace::JsonValue>, bool)";
       "OHOS::Ace::NG::GestureEventHub::CopyGestures(OHOS::Ace::RefPtr<OHOS::Ace::NG::GestureEventHub> const&)";
       "OHOS::Ace::NG::GestureEventHub::SetResponseRegion(std::__ndk1::vector<OHOS::Ace::DimensionRect, std::__ndk1::allocator<OHOS::Ace::DimensionRect> > const&)";
       "OHOS::Ace::NG::GestureEventHub::CopyEvent(OHOS::Ace::RefPtr<OHOS::Ace::NG::GestureEventHub> const&)";
@@ -5362,6 +5362,7 @@
       "OHOS::Ace::PerfMonitor::ReportComponentDetach(unsigned long const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&, int)";
       "OHOS::Ace::SystemProperties::debugEnabled_";
       "OHOS::Ace::SystemProperties::debugFlags_";
+      "OHOS::Ace::SystemProperties::debugAutoUIEnabled_";
       "OHOS::Rosen::RSExtNodeOperation::GetInstance()";
       "OHOS::Rosen::RSExtNodeOperation::CheckNeedToProcess(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> >)";
       "OHOS::Rosen::RSExtNodeOperation::ProcessRSExtNode(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> >, unsigned long, float, float, std::__ndk1::shared_ptr<OHOS::Rosen::RSSurfaceNode>)";

@@ -214,7 +214,7 @@ bool LogBacktrace(size_t maxFrameNums)
     return true;
 }
 
-CallbackLogger::CallbackLogger(const std::string& funcName, uintptr_t callback) {}
+CallbackLogger::CallbackLogger(const char* funcName, uintptr_t callback, bool checkDebug) {}
 
 CallbackLogger::~CallbackLogger() {}
 
