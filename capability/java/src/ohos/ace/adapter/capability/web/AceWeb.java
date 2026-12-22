@@ -32,6 +32,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
 import android.view.ViewGroup;
+import android.view.ViewConfiguration;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
@@ -311,6 +312,27 @@ public class AceWeb extends AceWebBase {
 
     private static String routerUrl;
 
+    /** No touch sequence is in progress, or the size of the web content is unknown. */
+    private static final int NESTED_SCROLL_NONE = 0;
+
+    /** The content under the finger may still scroll: the web keeps the drag. */
+    private static final int NESTED_SCROLL_WATCH = 1;
+
+    /** The kernel reported that the document received the drag at one of its edges: the parent scrolls. */
+    private static final int NESTED_SCROLL_HANDED = 2;
+
+    /**
+     * Scroll position reported to the engine while the state is WATCH, see reportScrollGeometry: one pixel below the
+     * top edge.
+     */
+    private static final int NESTED_SCROLL_WATCH_SCROLL_Y = 1;
+
+    /**
+     * Amount added to the view height for the content height reported in the WATCH state, so that one more pixel of
+     * content is below that position.
+     */
+    private static final int NESTED_SCROLL_WATCH_CONTENT_EXTRA = 2;
+
     private float width;
 
     private float height;
@@ -385,6 +407,14 @@ public class AceWeb extends AceWebBase {
     private boolean isParallelScrollLocked = false;
     private int initialPointerCount = 0;
 
+    // Hand-over of a drag to the parent scroll container. The engine decides it from the geometry of the document
+    // alone, which says nothing about content that scrolls inside the page, for example in an iframe.
+    private int nestedScrollState = NESTED_SCROLL_NONE;
+    private float nestedScrollLastY = 0.0f;
+    private int nestedScrollFingerDir = 0;
+    private float nestedScrollBack = 0.0f;
+    private final float nestedScrollSlop;
+
     private AceWebNestedScrollOptionsExtObject nestedScrollOptionsExtObject = new AceWebNestedScrollOptionsExtObject();
 
     private VibratorAosp vibratorAosp;
@@ -417,6 +447,9 @@ public class AceWeb extends AceWebBase {
         this.callback = callback;
         this.context = context;
         this.rootView = view;
+        // The view created below needs the context as well and cannot be created without it, so the fallback for a
+        // missing context is never used.
+        nestedScrollSlop = (context != null) ? (float) ViewConfiguration.get(context).getScaledTouchSlop() : 0.0f;
         if (this.context != null) {
             android.content.res.Resources resources = this.context.getResources();
             if (resources != null) {
@@ -522,6 +555,15 @@ public class AceWeb extends AceWebBase {
             mScrollHandler = new Handler(Looper.getMainLooper());
         }
 
+        /**
+         * computeHorizontalScrollRange() is protected in WebView, so it is exposed here for the outer class.
+         *
+         * @return the horizontal scroll range of the web content.
+         */
+        public int getHorizontalScrollRange() {
+            return computeHorizontalScrollRange();
+        }
+
         @Override
         protected void onScrollChanged(int l, int t, int oldl, int oldt) {
             super.onScrollChanged(l, t, oldl, oldt);
@@ -537,11 +579,11 @@ public class AceWeb extends AceWebBase {
                 AceWeb.this.fireScrollStart(object);
 
                 object = new AceWebScrollObject(l, t, webView.computeHorizontalScrollRange(),
-                    (int) ((webView.getContentHeight() - 1) * getScale()), webView.getWidth(), webView.getHeight());
+                    getContentHeightPx(), webView.getWidth(), webView.getHeight());
                 AceWeb.this.fireScrollChanged(object);
             } else {
                 AceWebScrollObject object = new AceWebScrollObject(l, t, webView.computeHorizontalScrollRange(),
-                    (int) ((webView.getContentHeight() - 1) * getScale()), webView.getWidth(), webView.getHeight());
+                    getContentHeightPx(), webView.getWidth(), webView.getHeight());
                 AceWeb.this.fireScrollChanged(object);
             }
 
@@ -565,9 +607,28 @@ public class AceWeb extends AceWebBase {
                                        int scrollRangeX, int scrollRangeY,
                                        int maxOverScrollX, int maxOverScrollY,
                                        boolean isTouchEvent) {
+            // Only the vertical axis is checked. A drag that the document receives at its left or right edge is left
+            // to the engine, which decides from the horizontal geometry; that is reported unchanged.
+            // isTouchEvent is not used: on the tested device the kernel reports false for it on drags made with the
+            // finger. A drag that is reported while the document is at an edge is handed over whatever drives it. The
+            // engine does the same from the next drag once the scroll event has reported the edge.
+            boolean handOver = nestedScrollState == NESTED_SCROLL_WATCH && deltaY != 0
+                    && !canDocumentScrollBy(scrollY, deltaY, scrollRangeY);
+            if (handOver) {
+                // The kernel reports every drag that reaches the document. This one reaches it at an edge, where the
+                // content cannot consume it any more: from now on the parent scrolls.
+                nestedScrollState = NESTED_SCROLL_HANDED;
+                nestedScrollFingerDir = deltaY < 0 ? 1 : -1;
+                nestedScrollBack = 0.0f;
+            }
             onScrollChanged(scrollX + deltaX, scrollY + deltaY, scrollX, scrollY);
-            return super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
+            boolean consumed = super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
                     scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
+            if (handOver) {
+                // Reported once the view has taken the position of this drag.
+                reportScrollGeometry();
+            }
+            return consumed;
         }
 
         @Override
@@ -1644,6 +1705,114 @@ public class AceWeb extends AceWebBase {
     @Override
     public void setTouchEvent(MotionEvent event) {
         motionEvent = MotionEvent.obtain(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            beginNestedScroll(event);
+            reportScrollGeometry();
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            updateNestedScroll(event);
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            endNestedScroll();
+        }
+    }
+
+    /**
+     * Reports the scroll geometry (scroll position, content size and visible size) of the web content to the
+     * engine. The engine decides whether a drag on the web is handed over to the parent scroll container from a
+     * cached copy of these values, and that cache is only refreshed when the content scrolls. A page that has
+     * never been scrolled therefore looks like it is already at its end, and the first drag moves the parent
+     * container instead of the page. Reporting at the start of every touch sequence keeps the cache up to date.
+     * The values are taken in the same way as in onScrollChanged. The engine applies a report in place only when it
+     * arrives on the thread that handles touch events, which is the main thread here; the callers run on it.
+     */
+    private void reportScrollGeometry() {
+        if (nestedScrollState == NESTED_SCROLL_WATCH) {
+            // Tell the engine that the content can still scroll upwards and downwards. The engine then leaves every
+            // drag to the web until the kernel reports that the document received a drag at one of its edges, see
+            // overScrollBy.
+            int viewHeight = webView.getHeight();
+            fireScrollGeometry(new AceWebScrollObject(webView.getScrollX(), NESTED_SCROLL_WATCH_SCROLL_Y,
+                webView.getHorizontalScrollRange(), viewHeight + NESTED_SCROLL_WATCH_CONTENT_EXTRA, webView.getWidth(),
+                viewHeight));
+            return;
+        }
+        fireScrollGeometry(new AceWebScrollObject(webView.getScrollX(), webView.getScrollY(),
+            webView.getHorizontalScrollRange(), getContentHeightPx(), webView.getWidth(), webView.getHeight()));
+    }
+
+    /**
+     * Returns the content height in view pixels, measured in the same way as in the scroll events. It is 0 while the
+     * page has no content, where the measure alone would give a negative value.
+     */
+    private int getContentHeightPx() {
+        return Math.max(0, (int) ((webView.getContentHeight() - 1) * webView.getScale()));
+    }
+
+    /**
+     * Called at the start of a touch sequence. The engine decides from the geometry of the document alone whether
+     * a drag goes to the web or to the parent, and hands a drag to the parent as soon as the document is at the
+     * edge in the direction of the drag. That is wrong while content inside the page can still scroll, for
+     * example in an iframe. The web therefore keeps every drag until the kernel reports that the document received
+     * it at an edge, see overScrollBy.
+     *
+     * Every web instance of the process receives every touch sequence, see WindowViewCommon.setWebTouchEvent, so a
+     * sequence that starts outside this web sets the state here as well. The position of the event is not checked on
+     * purpose: the state and the geometry reported for this web are only read when the engine handles a drag on this
+     * web, which begins with this same event, and a web that was not touched gets both again at the start of its
+     * next sequence.
+     */
+    private void beginNestedScroll(MotionEvent event) {
+        nestedScrollState = NESTED_SCROLL_NONE;
+        nestedScrollLastY = event.getY();
+        nestedScrollFingerDir = 0;
+        nestedScrollBack = 0.0f;
+        if (webView.getHeight() > 0 && getContentHeightPx() > 0) {
+            nestedScrollState = NESTED_SCROLL_WATCH;
+        }
+    }
+
+    /**
+     * Returns whether the document can still scroll by deltaY. scrollY is its current position and scrollRangeY the
+     * position of its bottom edge, both as passed to overScrollBy.
+     */
+    private static boolean canDocumentScrollBy(int scrollY, int deltaY, int scrollRangeY) {
+        int newPosition = scrollY + deltaY;
+        return newPosition >= 0 && newPosition <= scrollRangeY;
+    }
+
+    /**
+     * Ends the touch sequence. The next one starts without a hand-over, see beginNestedScroll.
+     */
+    private void endNestedScroll() {
+        nestedScrollState = NESTED_SCROLL_NONE;
+    }
+
+    /**
+     * Hands the drag back to the web once the finger moves back after a hand-over: the content can then scroll in the
+     * new direction, and the kernel reports again if it cannot. A kernel that keeps the whole gesture on the
+     * document does so with the next move, so the parent then pauses for at most one move event.
+     */
+    private void updateNestedScroll(MotionEvent event) {
+        float currentY = event.getY();
+        float delta = currentY - nestedScrollLastY;
+        nestedScrollLastY = currentY;
+        if (nestedScrollState == NESTED_SCROLL_HANDED && delta * (float) nestedScrollFingerDir < 0) {
+            nestedScrollBack += Math.abs(delta);
+            if (nestedScrollBack > nestedScrollSlop) {
+                nestedScrollState = NESTED_SCROLL_WATCH;
+                nestedScrollFingerDir = 0;
+            }
+        }
+        if (delta * (float) nestedScrollFingerDir > 0) {
+            nestedScrollBack = 0.0f;
+        }
+        if (nestedScrollState == NESTED_SCROLL_WATCH) {
+            // Repeated for every touch move: a scroll event reported earlier may still be waiting to update the
+            // engine, and it carries the real geometry of the document, which may place it at an edge.
+            reportScrollGeometry();
+        }
     }
 
     /**

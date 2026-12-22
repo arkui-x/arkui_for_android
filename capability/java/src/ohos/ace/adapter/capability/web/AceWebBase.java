@@ -619,6 +619,16 @@ public abstract class AceWebBase {
     }
 
     /**
+     * This is called to report the current scroll geometry to the engine. Unlike fireScrollChanged, it does not
+     * mean that the content has scrolled.
+     *
+     * @param obj the jni object of this event.
+     */
+    public void fireScrollGeometry(Object obj) {
+        this.nativeOnObjectEvent(makeEventHash("onScrollGeometry"), "onScrollGeometry", obj);
+    }
+
+    /**
      * This is called to fire on scroll end event.
      *
      * @param obj the jni object of this event.
