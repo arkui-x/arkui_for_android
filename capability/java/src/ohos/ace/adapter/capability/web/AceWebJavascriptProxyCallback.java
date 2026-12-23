@@ -45,11 +45,11 @@ public class AceWebJavascriptProxyCallback {
 
     private static final long THREAD_TIME_OUT = 1000L;
 
+    private static final ConcurrentHashMap<Integer, String> lastProxyFrameUrlMap = new ConcurrentHashMap<>();
+
     private Context mContext;
 
     private WebView mWebView;
-
-    private static final ConcurrentHashMap<Integer, String> lastProxyFrameUrlMap = new ConcurrentHashMap<>();
 
     AceWebJavascriptProxyCallback(Context context, WebView webView) {
         mContext = context;
