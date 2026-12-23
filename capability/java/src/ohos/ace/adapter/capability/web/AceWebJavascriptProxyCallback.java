@@ -21,8 +21,8 @@ import android.os.Looper;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import java.util.ArrayList;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.HashMap;
@@ -70,6 +70,12 @@ public class AceWebJavascriptProxyCallback {
         lastProxyFrameUrlMap.put(mWebView.hashCode(), url != null ? url : "");
     }
 
+    /**
+     * Gets the url of the page recorded by the last javascript proxy call of a WebView.
+     *
+     * @param webViewHashCode The hash code of the WebView which hosts the page.
+     * @return The url recorded by the last javascript proxy call, or an empty string if there is none.
+     */
     public static String getLastProxyFrameUrl(int webViewHashCode) {
         String url = lastProxyFrameUrlMap.get(webViewHashCode);
         return url != null ? url : "";
