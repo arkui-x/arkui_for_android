@@ -529,7 +529,15 @@ public class StageApplicationDelegate {
         InputStream is = null;
         FileOutputStream fos = null;
         try {
-            String[] fileNames = stageApplication.getAssets().list(assetsPath);
+            String[] fileNames;
+            try {
+                fileNames = stageApplication.getAssets().list(assetsPath);
+            } catch (FileNotFoundException e) {
+                // A missing source path is skipped instead of being treated as a copy
+                // failure, so one absent path cannot block the version code recording.
+                ALog.w(LOG_TAG, "asset path not found, skip: " + e.getMessage());
+                return;
+            }
             File file = new File(savePath);
             if (fileNames.length > 0) {
                 if (!file.exists()) {
@@ -539,7 +547,12 @@ public class StageApplicationDelegate {
                     copyFilesFromAssets(assetsPath + "/" + fileName, savePath + "/" + fileName);
                 }
             } else {
-                is = stageApplication.getAssets().open(assetsPath);
+                try {
+                    is = stageApplication.getAssets().open(assetsPath);
+                } catch (FileNotFoundException e) {
+                    ALog.w(LOG_TAG, "asset file not found, skip: " + e.getMessage());
+                    return;
+                }
                 fos = new FileOutputStream(file);
                 byte[] buffer = new byte[1024];
                 int byteCount = 0;
