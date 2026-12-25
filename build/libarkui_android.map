@@ -2449,6 +2449,7 @@
       "OHOS::Rosen::Drawing::Color::Color(unsigned int)";
       "OHOS::Rosen::Drawing::Color::Color(OHOS::Rosen::Drawing::Color const&)";
       "OHOS::Rosen::Drawing::Font::Font(OHOS::Rosen::Drawing::Font const&)";
+      "OHOS::Rosen::Drawing::Font::~Font()";
       "OHOS::Rosen::Drawing::JsCanvas::GetCanvas()";
       "OHOS::Rosen::Drawing::JsFont::CreateFont(napi_env__*, napi_callback_info__*)";
       "OHOS::Rosen::Drawing::JsFont::SetFont(std::__ndk1::shared_ptr<OHOS::Rosen::Drawing::Font>)";
@@ -2985,6 +2986,7 @@
       "OHOS::Ace::NG::ScrollableAccessibilityProperty::GetExtraElementInfo(OHOS::Accessibility::ExtraElementInfo&)";
       "OHOS::Ace::NG::MeasureProperty::UpdateMinSizeWithCheck(OHOS::Ace::NG::CalcSize const&)";
       "OHOS::Ace::NG::ScrollablePattern::GetRepeatCountInfo(OHOS::Ace::RefPtr<OHOS::Ace::NG::UINode>, int&, int&, int&)";
+      "OHOS::Ace::NG::ScrollablePattern::GetFocusMoveOffset(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&, OHOS::Ace::NG::FocusMoveOffsetParam const&) const";
       "OHOS::Ace::NG::GetCrossAxisSize(OHOS::Ace::NG::SizeT<float> const&, OHOS::Ace::Axis)";
       "OHOS::Ace::NG::GetMainAxisSize(OHOS::Ace::NG::SizeT<float> const&, OHOS::Ace::Axis)";
       "OHOS::Ace::NG::MeasureProperty::UpdateMaxSizeWithCheck(OHOS::Ace::NG::CalcSize const&)";
