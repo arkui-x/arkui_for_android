@@ -695,6 +695,14 @@ public class AceWeb extends AceWebBase {
         currentPageUrl = pageUrl;
     }
 
+    @Override
+    public String getLastJavascriptProxyCallingFrameUrl() {
+        if (webView == null) {
+            return "";
+        }
+        return AceWebJavascriptProxyCallback.getLastProxyFrameUrl(webView.hashCode());
+    }
+
     /**
      * This is to get the ace page url which webview located.
      */

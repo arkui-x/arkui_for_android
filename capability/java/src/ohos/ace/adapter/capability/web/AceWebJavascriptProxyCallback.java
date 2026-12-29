@@ -22,6 +22,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.HashMap;
@@ -44,6 +45,8 @@ public class AceWebJavascriptProxyCallback {
 
     private static final long THREAD_TIME_OUT = 1000L;
 
+    private static final ConcurrentHashMap<Integer, String> lastProxyFrameUrlMap = new ConcurrentHashMap<>();
+
     private Context mContext;
 
     private WebView mWebView;
@@ -51,6 +54,31 @@ public class AceWebJavascriptProxyCallback {
     AceWebJavascriptProxyCallback(Context context, WebView webView) {
         mContext = context;
         mWebView = webView;
+    }
+
+    /**
+     * This is called on the main thread right before a javascript proxy method is dispatched, to
+     * record the url of the page that is hosting the caller. The url is read from the native
+     * navigation state instead of being reported by page scripts: the proxy bridge is reachable
+     * from every frame of the page, so a url passed by page scripts could be forged.
+     */
+    private void recordLastProxyFrameUrl() {
+        if (mWebView == null) {
+            return;
+        }
+        String url = mWebView.getUrl();
+        lastProxyFrameUrlMap.put(mWebView.hashCode(), url != null ? url : "");
+    }
+
+    /**
+     * Gets the url of the page recorded by the last javascript proxy call of a WebView.
+     *
+     * @param webViewHashCode The hash code of the WebView which hosts the page.
+     * @return The url recorded by the last javascript proxy call, or an empty string if there is none.
+     */
+    public static String getLastProxyFrameUrl(int webViewHashCode) {
+        String url = lastProxyFrameUrlMap.get(webViewHashCode);
+        return url != null ? url : "";
     }
 
     /**
@@ -72,6 +100,7 @@ public class AceWebJavascriptProxyCallback {
                 params.add(parseJsonElement(element));
             }
             mWebView.post(() -> {
+                recordLastProxyFrameUrl();
                 AceWebPluginBase.onReceiveJavascriptExecuteCall(className, methodName, params.toArray(new Object[0]));
             });
         } catch (JSONException e) {
@@ -100,6 +129,7 @@ public class AceWebJavascriptProxyCallback {
             }
             CountDownLatch latch = new CountDownLatch(1);
             new Handler(Looper.getMainLooper()).post(() -> {
+                recordLastProxyFrameUrl();
                 Object ret = AceWebPluginBase.onReceiveJavascriptExecuteCall(
                     className, methodName, params.toArray(new Object[0]));
                 resultRef.set(splitJsonString(ret));
