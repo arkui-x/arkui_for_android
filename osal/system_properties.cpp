@@ -99,6 +99,7 @@ int32_t SystemProperties::imageFileCacheConvertAstcThreshold_ = 2;
 std::atomic<bool> SystemProperties::traceInputEventEnable_(false);
 std::atomic<bool> SystemProperties::stateManagerEnable_(false);
 bool SystemProperties::imageFrameworkEnable_ = true;
+bool SystemProperties::purgeableEnabled_ = false;
 float SystemProperties::pageCount_ = 0.0f;
 float SystemProperties::dragStartDampingRatio_ = 0.2f;
 float SystemProperties::dragStartPanDisThreshold_ = 10.0f;
@@ -579,6 +580,27 @@ void SystemProperties::SetFocusCanBeActive(bool focusCanBeActive)
     focusCanBeActive_.store(focusCanBeActive);
 }
 
+void SystemProperties::AddWatchSystemParameter(
+    const char* key, void* context, EnableSystemParameterCallback callback) {}
+
+void SystemProperties::RemoveWatchSystemParameter(
+    const char* key, void* context, EnableSystemParameterCallback callback) {}
+
+void SystemProperties::EnableSystemParameterTraceLayoutCallback(
+    const char* key, const char* value, void* context) {}
+
+void SystemProperties::EnableSystemParameterTraceInputEventCallback(
+    const char* key, const char* value, void* context) {}
+
+void SystemProperties::EnableSystemParameterSecurityDevelopermodeCallback(
+    const char* key, const char* value, void* context) {}
+
+void SystemProperties::EnableSystemParameterDebugStatemgrCallback(
+    const char* key, const char* value, void* context) {}
+
+void SystemProperties::EnableSystemParameterPerformanceMonitorCallback(
+    const char* key, const char* value, void* context) {}
+
 UiMaterialLevel SystemProperties::GetUiMaterialLevel()
 {
     return UiMaterialLevel::DEFAULT;
@@ -592,5 +614,10 @@ bool SystemProperties::IsDeviceSystemMaterialSupported()
 bool SystemProperties::IsSensorCorrectionEnabled()
 {
     return false;
+}
+
+bool SystemProperties::GetPurgeableEnabled()
+{
+    return purgeableEnabled_ ;
 }
 } // namespace OHOS::Ace
