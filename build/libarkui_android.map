@@ -208,6 +208,7 @@
       "OHOS::Ace::Framework::JSWaterFlowSections::NewInstance()";
       "OHOS::Ace::Framework::MediaQueryInfo::GetMediaQueryJsonInfo()";
       "OHOS::Ace::Framework::MediaQueryer::MatchCondition(std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&, std::__ndk1::unique_ptr<OHOS::Ace::JsonValue, std::__ndk1::default_delete<OHOS::Ace::JsonValue> > const&)";
+      "OHOS::Ace::Framework::UnwrapNapiValueWithType(OHOS::Ace::Framework::JsiRef<OHOS::Ace::Framework::JsiValue> const&, napi_type_tag const*)";
       "OHOS::Ace::GetCurrentTimestamp()";
       "OHOS::Ace::GridSystemManager::GetInstance()";
       "OHOS::Ace::GridSystemManager::GetInfoByType(OHOS::Ace::GridColumnType const&)";
@@ -370,6 +371,7 @@
       "OHOS::Ace::NG::GetCommonHeightBreakpoint(double)";
       "OHOS::Ace::NG::GetCalcHeightBreakpoint(OHOS::Ace::HeightLayoutBreakPoint const&, double)";
       "OHOS::Ace::NG::GetCalcHeightBreakpoint(std::__ndk1::vector<double, std::__ndk1::allocator<double> > const&, double)";
+      "OHOS::Ace::NG::GetHandednessDebugMode()";
       "OHOS::Ace::NG::FrameNode::GetOrCreateGestureEventHub()";
       "OHOS::Ace::NG::FrameNode::GetOrCreateFocusHub()";
       "OHOS::Ace::NG::FrameNode::GetOrCreateInputEventHub()";
@@ -3770,6 +3772,7 @@
       "OHOS::Ace::Framework::JsiObject::JsiObject(panda::Local<panda::ObjectRef>)";
  	    "OHOS::Ace::Framework::JsiCallbackInfo::JsiCallbackInfo(panda::JsiRuntimeCallInfo*)";
       "OHOS::Ace::Framework::JsiValue::JsiValue(panda::Local<panda::JSValueRef>)";
+      "OHOS::Ace::Framework::JsiValue::JsiValue(panda::ecmascript::EcmaVM const*, panda::Local<panda::JSValueRef>)";
  	    "OHOS::Ace::TextTimerModel::GetInstance()";
       "OHOS::Ace::GetProgressColorSpace(OHOS::Ace::Color const&)";
  	    "OHOS::Ace::NG::Converter::OptConvertFromArkLength(Ark_Length const&, OHOS::Ace::DimensionUnit)";
@@ -3982,6 +3985,7 @@
       "OHOS::Ace::DateTimeLocalization::GetLunarMonth(unsigned int, bool)";
       "OHOS::Ace::DateTimeLocalization::GetMonths(bool, std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > const&)";
       "OHOS::Ace::DateTimeLocalization::GetWeekdays(bool)";
+      "OHOS::Ace::DateTimeLocalization::GetWeekdaysForPicker()";
       "OHOS::Ace::DateTimeLocalization::GetDateOrder(std::__ndk1::vector<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> >, std::__ndk1::allocator<std::__ndk1::basic_string<char, std::__ndk1::char_traits<char>, std::__ndk1::allocator<char> > > >&)";
       "OHOS::Ace::DateTimeLocalization::TimeUnitFormat(double, OHOS::Ace::TimeUnitStyle, OHOS::Ace::MeasureFormatStyle)";
       "OHOS::Ace::LunarCalculator::LUNAR_INFO";
@@ -4714,6 +4718,9 @@
       "OHOS::Ace::NG::HandednessManager::QueryAnchorPosition(int)";
       "OHOS::Ace::NG::HandednessManager::QueryAnchorPosition()";
       "OHOS::Ace::NG::HandednessManager::QueryPopupSideByHoldingHand()";
+      "OHOS::Ace::NG::HandednessManager::QueryLayoutAnchor(int)";
+      "OHOS::Ace::NG::HandednessManager::IsHandednessEnabled(OHOS::Ace::WidthBreakpoint*) const";
+      "OHOS::Ace::NG::HandednessManager::SetDismissalAnchor(OHOS::Ace::RefPtr<OHOS::Ace::NG::FrameNode> const&)";
       "OHOS::Ace::NG::TextSelectOverlay::GetHandleReferenceOffset(OHOS::Ace::NG::RectT<float> const&)";
       "OHOS::Ace::NG::TextSelectOverlay::GetSelectedText()";
       "OHOS::Ace::NG::TextSelectOverlay::ChangeSecondHandleHeight(OHOS::Ace::GestureEvent const&, bool)";
